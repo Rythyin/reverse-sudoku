@@ -1,0 +1,12 @@
+{
+  "name": "reverse-sudoku",
+  "version": "1.1.0",
+  "private": true,
+  "description": "逆向数独对战版：纯前端单文件网页游戏（人人 / 人机、棋谱分享、逐步复盘、试下分支）",
+  "scripts": {
+    "test": "node test_logic.js && node test_input.js"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.0"
+  }
+}

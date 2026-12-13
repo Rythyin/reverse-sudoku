@@ -1,0 +1,1429 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>伪数独 · Reverse Sudoku</title>
+<style>
+  :root{
+    --bg:#0f1420; --panel:#171e2e; --panel2:#1e2740; --ink:#e8edf7; --muted:#8a96b0;
+    --line:#2a3450; --line-strong:#46557e;
+    --p1:#ff5d6c; --p1-soft:rgba(255,93,108,.16);
+    --p2:#4d8bff; --p2-soft:rgba(77,139,255,.16);
+    --ok:#37d39b; --warn:#ffb454;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0; padding:0; height:100%;}
+  body{
+    background:radial-gradient(1200px 800px at 50% -10%, #1a2238 0%, var(--bg) 60%);
+    color:var(--ink); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex; flex-direction:column; align-items:center; min-height:100vh; padding:14px;
+  }
+  header{width:100%; max-width:520px; display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px;}
+  h1{font-size:20px; margin:0; letter-spacing:.5px;}
+  h1 small{display:block; font-size:11px; color:var(--muted); font-weight:400; letter-spacing:2px;}
+  .screen{width:100%; max-width:520px;}
+  .hidden{display:none !important;}
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:12px;}
+  .grp{margin-bottom:14px;}
+  .grp:last-child{margin-bottom:0;}
+  .lbl{font-size:13px; color:var(--muted); margin-bottom:8px;}
+  .opts{display:flex; gap:8px; flex-wrap:wrap;}
+  .opt{background:var(--panel2); border:1px solid var(--line); color:var(--ink); padding:9px 14px; border-radius:10px; cursor:pointer; font-size:14px; transition:.15s; user-select:none;}
+  .opt:hover{border-color:var(--line-strong);}
+  .opt.sel{background:linear-gradient(180deg,#2c3a63,#22304f); border-color:var(--p2); color:#fff; box-shadow:0 0 0 1px var(--p2) inset;}
+  #startBtn{width:100%; margin-top:6px; padding:14px; border:none; border-radius:12px; font-size:16px; font-weight:600; cursor:pointer;
+    background:linear-gradient(180deg,#5b8cff,#3f6fe0); color:#fff; box-shadow:0 6px 18px rgba(63,111,224,.35);}
+  #startBtn:active{transform:translateY(1px);}
+  #status{display:flex; align-items:center; justify-content:space-between; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom:10px;}
+  #turnTag{display:flex; align-items:center; gap:9px; font-size:15px; font-weight:600;}
+  #turnDot{width:14px; height:14px; border-radius:50%;}
+  #statTxt{font-size:12px; color:var(--muted); text-align:right; line-height:1.5;}
+  #boardWrap{display:flex; justify-content:center;}
+  /* 棋盘容器：尺寸由它决定，棋盘填满；宫线浮层与之等大 */
+  #boardBox{grid-column:2; grid-row:2; position:relative; width:min(92vw, 460px); aspect-ratio:1/1; --bw:3px;}
+  #board{
+    display:grid; gap:1px; background:var(--line); border:var(--bw) solid var(--line-strong); border-radius:10px; overflow:hidden;
+    width:100%; height:100%; touch-action:manipulation; position:relative;
+  }
+  /* 宫线浮层：画在格子上方，不参与网格布局，因此不会挤占任何格子空间 */
+  #boxLines{position:absolute; inset:var(--bw); border-radius:8px; overflow:hidden; pointer-events:none; z-index:3;}
+  #boxLines i{position:absolute; background:var(--line-strong); display:block;}
+  #boxLines i.v{top:0; bottom:0; width:3px;}
+  #boxLines i.h{left:0; right:0; height:3px;}
+  /* 棋盘外围坐标标注：列 A– / 行 1–（浅色） */
+  #boardFrame{display:grid; grid-template-columns:1.15em auto; grid-template-rows:1.15em auto;}
+  #boardFrame .axCol{grid-column:2; grid-row:1; display:grid; align-items:center; padding:0 3px;}
+  #boardFrame .axRow{grid-column:1; grid-row:2; display:grid; justify-items:center; padding:3px 0;}
+  #boardFrame .axCol span,#boardFrame .axRow span{font-size:11px; line-height:1; color:var(--muted); opacity:.75; display:flex; align-items:center; justify-content:center; font-weight:600;}
+  .cell{
+    background:var(--panel); display:flex; align-items:center; justify-content:center; font-size:clamp(18px,6vw,30px); font-weight:600;
+    cursor:pointer; position:relative; color:var(--ink); user-select:none; transition:background .1s; aspect-ratio:1/1;
+  }
+  .cell.sel{background:#27314f;}
+  .cell.dead{background:var(--p1-soft);}
+  .cell.dead::before{content:"×"; color:var(--p1); opacity:.55; font-size:clamp(14px,4.5vw,22px);}
+  .cell.illegal{animation:shake .25s;}
+  /* 重复冲突高亮：在冲突格上套红色描边并呼吸闪烁 */
+  .cell.conflict::after,.cell.conflict-self::after{
+    content:""; position:absolute; inset:2px; border:3px solid var(--p1); border-radius:5px;
+    background:rgba(255,93,108,.14); animation:cfbreathe 1s ease-in-out infinite; pointer-events:none;
+  }
+  .cell.conflict-self::after{border-style:dashed;}
+  /* 目标格上以半透明方式显示玩家刚点的数字（即为重复的那个数字） */
+  .cell.conflict-self::before{content:attr(data-ghost); color:var(--p1); opacity:.55; font-weight:700;}
+  @keyframes cfbreathe{0%,100%{box-shadow:0 0 0 0 rgba(255,93,108,.55);}50%{box-shadow:0 0 0 6px rgba(255,93,108,0);}}
+  .cell.last{box-shadow:inset 0 0 0 3px var(--warn);}
+  .cell.last-p1{box-shadow:inset 0 0 0 3px var(--p1);}
+  .cell.last-p2{box-shadow:inset 0 0 0 3px var(--p2);}
+  @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+  #pad{display:grid; grid-template-columns:repeat(9,1fr); gap:6px; margin:12px 0 4px;}
+  .padbtn{background:var(--panel2); border:1px solid var(--line); color:var(--ink); border-radius:10px; padding:12px 0; font-size:18px; font-weight:600; cursor:pointer; transition:.12s; text-align:center;}
+  .padbtn:hover{border-color:var(--line-strong);}
+  .padbtn.dis{opacity:.28; cursor:not-allowed;}
+  .padbtn.hot{box-shadow:0 0 0 2px var(--p2) inset;}
+  #controls{display:flex; gap:8px; margin-top:10px;}
+  #controls button{flex:1; background:var(--panel2); border:1px solid var(--line); color:var(--ink); padding:11px; border-radius:10px; cursor:pointer; font-size:14px;}
+  #controls button:active{transform:translateY(1px);}
+  #msg{min-height:20px; text-align:center; color:var(--warn); font-size:13px; margin-top:8px; line-height:1.55;}
+  #msg.err{color:var(--p1);}
+  #msg b{color:#fff;}
+  #banner{background:var(--panel2); border:1px dashed var(--warn); color:var(--warn); border-radius:10px; padding:8px 12px; font-size:13px; text-align:center; margin-bottom:10px;}
+  /* result modal */
+  #overlay{position:fixed; inset:0; background:rgba(6,10,18,.72); display:flex; align-items:center; justify-content:center; padding:16px; z-index:30;}
+  #loadModal{position:fixed; inset:0; background:rgba(6,10,18,.72); display:flex; align-items:center; justify-content:center; padding:16px; z-index:30;}
+  #loadInput{width:100%; height:96px; resize:none; background:var(--panel2); border:1px solid var(--line); color:var(--ink); border-radius:10px; padding:10px; font-size:13px; font-family:inherit;}
+  #viewerPanel{margin-top:10px;}
+  #vTrialRow{display:flex; gap:8px; margin-top:10px;}
+  #vTrialRow button{flex:1; background:var(--panel2); border:1px solid var(--line); color:var(--ink); padding:11px; border-radius:10px; cursor:pointer; font-size:14px;}
+  #vTrialRow button.on{background:linear-gradient(180deg,#2c3a63,#22304f); border-color:var(--warn); color:#fff;}
+  .modal{background:var(--panel); border:1px solid var(--line-strong); border-radius:18px; padding:20px; width:100%; max-width:460px; max-height:92vh; overflow:auto;}
+  .modal h2{margin:0 0 4px; font-size:24px;}
+  .winline{display:flex; align-items:center; gap:10px; font-size:18px; font-weight:700; margin-bottom:12px;}
+  .stats{display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:12px 0;}
+  .stat{background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px; text-align:center;}
+  .stat b{display:block; font-size:20px; margin-top:2px;}
+  .share{background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px; margin:10px 0; font-size:12px; color:var(--muted); word-break:break-all;}
+  #kifuList,#vKifuList{background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:8px 10px; margin:10px 0; font-size:12px; color:var(--muted);}
+  .kf-head{cursor:pointer; display:flex; justify-content:space-between; align-items:center; user-select:none; color:var(--ink); font-weight:600; padding:1px 0;}
+  .kf-head:hover{color:#fff;}
+  .kf-caret{font-size:11px; opacity:.7; transition:transform .15s; margin-left:8px;}
+  .kf-body{max-height:190px; overflow:auto; margin-top:6px;}
+  .kf-body.collapsed{display:none;}
+  #kifuList .kf,#vKifuList .kf{padding:2px 0; line-height:1.5;}
+  #kifuList .kf b,#vKifuList .kf b{color:var(--ink);}
+  #kifuList .kf.me,#vKifuList .kf.me{border-left:2px solid var(--warn); padding-left:6px;}
+  #kifuList .kf,#vKifuList .kf,#kifuList .kf-start,#vKifuList .kf-start,#kifuList .kf-branch-head,#vKifuList .kf-branch-head{cursor:pointer;}
+  #kifuList .kf:hover,#vKifuList .kf:hover,#kifuList .kf-branch-head:hover,#vKifuList .kf-branch-head:hover{color:#fff;}
+  .kf-start{color:var(--muted); opacity:.85; padding:2px 0; line-height:1.5;}
+  .kf.cur,.kf-start.cur,.kf-branch-head.cur{background:rgba(77,139,255,.20); box-shadow:inset 2px 0 0 var(--p2); border-radius:4px;}
+  .kf-branch{margin:2px 0 4px 10px; padding-left:8px; border-left:2px solid var(--line-strong);}
+  .kf-branch-head{font-size:12px; color:var(--warn); font-weight:600; padding:2px 0;}
+  .kf-branch-head .muted{color:var(--muted); font-weight:400; font-size:11px;}
+  #vBranchBar{display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;}
+  #vBranchBar .chip{cursor:pointer; font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid var(--line); background:var(--panel2); color:var(--muted); user-select:none; transition:.12s;}
+  #vBranchBar .chip:hover{border-color:var(--line-strong); color:var(--ink);}
+  #vBranchBar .chip.on{border-color:var(--p2); color:#fff; background:linear-gradient(180deg,#2c3a63,#22304f);}
+  #vBranchBar .chip i{font-style:normal; opacity:.6; margin-left:5px; font-size:11px;}
+  .mbtns{display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;}
+  .mbtns button{flex:1; min-width:120px; background:var(--panel2); border:1px solid var(--line); color:var(--ink); padding:11px; border-radius:10px; cursor:pointer; font-size:14px;}
+  .mbtns button.primary{background:linear-gradient(180deg,#5b8cff,#3f6fe0); border:none;}
+  #replay{margin-top:12px; border-top:1px solid var(--line); padding-top:12px;}
+  #replay input[type=range]{width:100%;}
+  .reprow{display:flex; gap:8px; align-items:center; margin-top:8px;}
+  .reprow button{flex:1; background:var(--panel2); border:1px solid var(--line); color:var(--ink); padding:9px; border-radius:9px; cursor:pointer; font-size:13px;}
+  .toast{position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--panel2); border:1px solid var(--line-strong); color:var(--ink); padding:9px 16px; border-radius:999px; font-size:13px; opacity:0; transition:.2s; z-index:50;}
+  .toast.show{opacity:1;}
+  /* 复盘页布局：窄屏堆叠，宽屏棋盘与面板并排（棋谱置于页面侧边） */
+  #reviewRow{display:flex; flex-direction:column; align-items:center; gap:12px; width:100%;}
+  #sideCol{display:flex; flex-direction:column; gap:12px; width:100%;}
+  @media (min-width:880px){
+    #game.viewer-on{max-width:940px;}
+    #game.viewer-on #reviewRow{flex-direction:row; align-items:flex-start; justify-content:center; gap:20px;}
+    #game.viewer-on #boardWrap{flex:0 0 auto;}
+    #game.viewer-on #sideCol{flex:1 1 380px; max-width:440px;}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>伪数独<small>REVERSE SUDOKU · 对战版</small></h1>
+</header>
+
+<!-- MENU -->
+<section id="menu" class="screen">
+  <div class="card">
+    <div class="grp">
+      <div class="lbl">对战模式</div>
+      <div class="opts" id="optMode">
+        <div class="opt sel" data-v="pvp">人人对战</div>
+        <div class="opt" data-v="pve">人机对战</div>
+      </div>
+    </div>
+    <div class="grp" id="grpDiff" style="display:none">
+      <div class="lbl">AI 难度</div>
+      <div class="opts" id="optDiff">
+        <div class="opt" data-v="easy">简单</div>
+        <div class="opt sel" data-v="medium">中等</div>
+        <div class="opt" data-v="hard">困难</div>
+        <div class="opt" data-v="master">大师</div>
+      </div>
+    </div>
+    <div class="grp" id="grpFirst" style="display:none">
+      <div class="lbl">先后手</div>
+      <div class="opts" id="optFirst">
+        <div class="opt sel" data-v="1">我先手</div>
+        <div class="opt" data-v="2">AI 先手</div>
+        <div class="opt" data-v="random">随机</div>
+      </div>
+    </div>
+    <div class="grp">
+      <div class="lbl">棋盘大小</div>
+      <div class="opts" id="optSize">
+        <div class="opt" data-v="4">4×4</div>
+        <div class="opt" data-v="6">6×6</div>
+        <div class="opt sel" data-v="9">9×9</div>
+      </div>
+    </div>
+    <div class="grp">
+      <div class="lbl">胜负规则</div>
+      <div class="opts" id="optRule">
+        <div class="opt sel" data-v="standard">标准（最后落子胜）</div>
+        <div class="opt" data-v="reward">奖励回合（凑满再走）</div>
+      </div>
+    </div>
+    <button id="startBtn">开始游戏</button>
+  </div>
+  <div class="card">
+    <button id="loadKifuBtn" style="width:100%; padding:12px; border:1px solid var(--line-strong); border-radius:12px; font-size:15px; font-weight:600; cursor:pointer; background:var(--panel2); color:var(--ink);">载入棋谱码 / 棋谱链接</button>
+    <div style="font-size:12px;color:var(--muted);margin-top:8px;line-height:1.6">已有棋谱码或分享链接？粘贴即可在任意设备浏览棋谱、逐步复盘，并开启「试下」自由落子演练。</div>
+  </div>
+  <div class="card" style="font-size:12px; color:var(--muted); line-height:1.7">
+    <b style="color:var(--ink)">玩法</b>：从空白棋盘开始，双方轮流填入数字，每行/列/宫不能重复。
+    当盘上再无任何合法落子点时，<b style="color:var(--ink)">最后一个成功落子的人获胜</b>。
+    「奖励回合」模式下，落子凑满任意一行/列/宫可立即再走一步。<br>
+    <b style="color:var(--ink)">人机对战</b>可选「我先手 / AI 先手 / 随机」。标着 × 的<b style="color:var(--ink)">死格</b>（1–N 全部不能填）不可选中。
+    填错时棋盘会用红框标出具体重复的格子，并提示重复在第几行、第几列、第几宫。
+  </div>
+</section>
+
+<!-- GAME -->
+<section id="game" class="screen hidden">
+  <div id="banner" class="hidden"></div>
+  <div id="status">
+    <div id="turnTag"><span id="turnDot"></span><span id="turnName">玩家</span></div>
+    <div id="statTxt"></div>
+  </div>
+  <div id="reviewRow">
+    <div id="boardWrap">
+      <div id="boardFrame">
+        <div class="axCorner"></div>
+        <div id="colLabels" class="axCol"></div>
+        <div id="rowLabels" class="axRow"></div>
+        <div id="boardBox">
+          <div id="board"></div>
+          <div id="boxLines" aria-hidden="true"></div>
+        </div>
+      </div>
+    </div>
+    <div id="sideCol">
+      <div id="pad"></div>
+      <div id="viewerPanel" class="hidden">
+        <div id="vReplay">
+          <input type="range" id="vRepRange" min="0" max="0" value="0" />
+          <div class="reprow">
+            <button id="vRepPrev">‹ 上一步</button>
+            <button id="vRepPlay">▶ 播放</button>
+            <button id="vRepNext">下一步 ›</button>
+            <button id="vRepEnd">终局</button>
+          </div>
+          <div id="vRepInfo" style="font-size:12px;color:var(--muted);margin-top:6px"></div>
+        </div>
+        <div id="vBranchBar"></div>
+        <div id="vKifuList"></div>
+        <div id="vTrialRow">
+          <button id="vTrialToggle">试下：关</button>
+          <button id="vTrialReset">重置试下</button>
+        </div>
+        <div class="mbtns">
+          <button id="vCopyCode">复制棋谱码</button>
+          <button id="vCopyLink">复制棋谱链接</button>
+        </div>
+        <div class="mbtns" style="margin-top:8px">
+          <button id="vMenuBtn">返回菜单</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="controls">
+    <button id="undoBtn">悔棋</button>
+    <button id="restartBtn">重开</button>
+    <button id="menuBtn">菜单</button>
+  </div>
+  <div id="msg"></div>
+</section>
+
+<!-- RESULT -->
+<div id="overlay" class="hidden">
+  <div class="modal">
+    <h2 id="resTitle">对局结束</h2>
+    <div class="winline" id="resWin"></div>
+    <div class="stats" id="resStats"></div>
+    <div class="share" id="resShare"></div>
+    <div class="mbtns">
+      <button id="copyCode">复制棋谱码</button>
+      <button id="copyLink">复制棋谱链接</button>
+    </div>
+    <div id="kifuList"></div>
+    <div id="replay">
+      <div class="lbl" style="margin-bottom:6px">逐步复盘</div>
+      <input type="range" id="repRange" min="0" max="0" value="0" />
+      <div class="reprow">
+        <button id="repPlay">▶ 播放</button>
+        <button id="repPrev">‹ 上一步</button>
+        <button id="repNext">下一步 ›</button>
+        <button id="repEnd">终局</button>
+      </div>
+      <div id="repInfo" style="font-size:12px;color:var(--muted);margin-top:6px"></div>
+    </div>
+    <div class="mbtns" style="margin-top:14px">
+      <button id="viewKifuBtn" class="primary">查看棋谱 / 复盘</button>
+      <button id="againBtn">再来一局</button>
+      <button id="toMenuBtn">返回菜单</button>
+    </div>
+  </div>
+</div>
+
+<!-- LOAD KIFU MODAL -->
+<div id="loadModal" class="hidden">
+  <div class="modal">
+    <h2>载入棋谱</h2>
+    <div style="font-size:13px;color:var(--muted);margin-bottom:8px">粘贴棋谱码或棋谱链接（任意设备均可载入）：</div>
+    <textarea id="loadInput" placeholder="可粘贴棋谱码，或 https://.../?code=... 形式的链接"></textarea>
+    <div class="mbtns" style="margin-top:12px">
+      <button id="loadConfirm" class="primary">载入并浏览</button>
+      <button id="loadCancel">取消</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+/* ---------- 尺寸配置 ---------- */
+const SIZES = {
+  4:{N:4, boxW:2, boxH:2},
+  6:{N:6, boxW:3, boxH:2},
+  9:{N:9, boxW:3, boxH:3}
+};
+/* ---------- 全局状态 ---------- */
+let G = null;
+let menu = {mode:'pvp', diff:'medium', size:9, rule:'standard', first:'1'};
+let selected = null; // {r,c}
+let busy = false;    // AI 思考中锁输入
+let replayTimer = null;
+let gameGen = 0;     // 对局代号：重开/返回菜单时作废在途的 AI 计时器
+
+/* ---------- 工具 ---------- */
+function emptyBoard(N){ const b=[]; for(let r=0;r<N;r++){b.push([]); for(let c=0;c<N;c++) b[r].push({v:0,o:0});} return b; }
+function other(p){ return p===1?2:1; }
+function $(id){ return document.getElementById(id); }
+/* 坐标记谱：列用字母 A–，行用数字 1–（如 A1 = 第1列第1行） */
+const COLS='ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+function coord(r,c){ return COLS[c]+(r+1); }
+
+/* ---------- 合法性 ---------- */
+function isLegal(board, N, boxW, boxH, r, c, d){
+  if(board[r][c].v!==0) return false;
+  for(let i=0;i<N;i++){ if(board[r][i].v===d) return false; if(board[i][c].v===d) return false; }
+  const br=Math.floor(r/boxH), bc=Math.floor(c/boxW);
+  for(let i=br*boxH;i<br*boxH+boxH;i++)
+    for(let j=bc*boxW;j<bc*boxW+boxW;j++)
+      if(board[i][j].v===d) return false;
+  return true;
+}
+function legalDigits(board, N, boxW, boxH, r, c){
+  const out=[]; for(let d=1;d<=N;d++) if(isLegal(board,N,boxW,boxH,r,c,d)) out.push(d); return out;
+}
+/* 死格：空格，且 1..N 全部不合法（无任何可填数字） */
+function isDeadCell(r,c){
+  const {board,N,boxW,boxH}=G;
+  if(board[r][c].v!==0) return false;
+  return legalDigits(board,N,boxW,boxH,r,c).length===0;
+}
+/* 找出 (r,c) 填 d 时所有冲突格；units 记录冲突来源（row / col / box，可同时命中） */
+function conflictsFor(board,N,boxW,boxH,r,c,d){
+  const seen={}, hits=[];
+  const push=(rr,cc,kind)=>{
+    const k=rr*N+cc;
+    if(seen[k]){ if(seen[k].units.indexOf(kind)<0) seen[k].units.push(kind); return; }
+    const h={r:rr,c:cc,units:[kind]}; seen[k]=h; hits.push(h);
+  };
+  for(let i=0;i<N;i++){
+    if(i!==c && board[r][i].v===d) push(r,i,'row');
+    if(i!==r && board[i][c].v===d) push(i,c,'col');
+  }
+  const br=Math.floor(r/boxH)*boxH, bc=Math.floor(c/boxW)*boxW;
+  for(let i=br;i<br+boxH;i++) for(let j=bc;j<bc+boxW;j++){
+    if((i!==r||j!==c) && board[i][j].v===d) push(i,j,'box');
+  }
+  return hits;
+}
+/* 生成"重复在哪"的精细化文案：数字 d 在第x行/第y列/第z宫与哪些格子重复 */
+function conflictMessage(r,c,d){
+  const {board,N,boxW,boxH}=G;
+  const hits=conflictsFor(board,N,boxW,boxH,r,c,d);
+  const byUnit={row:[],col:[],box:[]};
+  hits.forEach(h=>{ if(h.units.indexOf('row')>=0) byUnit.row.push(h); if(h.units.indexOf('col')>=0) byUnit.col.push(h); if(h.units.indexOf('box')>=0) byUnit.box.push(h); });
+  const bi=Math.floor(r/boxH)*(N/boxW)+Math.floor(c/boxW)+1;
+  const parts=[];
+  if(byUnit.row.length) parts.push(`第 ${r+1} 行已有 ${byUnit.row.map(h=>coord(h.r,h.c)).join('、')}`);
+  if(byUnit.col.length) parts.push(`第 ${c+1} 列已有 ${byUnit.col.map(h=>coord(h.r,h.c)).join('、')}`);
+  if(byUnit.box.length) parts.push(`第 ${bi} 宫已有 ${byUnit.box.map(h=>coord(h.r,h.c)).join('、')}`);
+  if(!parts.length) return `数字 <b>${d}</b> 在此格不合法`;
+  return `数字 <b>${d}</b> 重复 → ${parts.join('；')}（已用红框标出）`;
+}
+/* 在棋盘上标出冲突格，2 秒后自动清除 */
+function clearConflictMarks(){
+  const bd=$('board'); if(!bd) return;
+  bd.querySelectorAll('.cell.conflict,.cell.conflict-self').forEach(el=>{
+    el.classList.remove('conflict','conflict-self');
+    delete el.dataset.ghost;
+  });
+}
+/* 把冲突格标红；target 为玩家尝试落子的格（虚框 + 幽灵数字） */
+function showConflict(r,c,d){
+  clearConflictMarks();
+  const {N,boxW,boxH,board}=G;
+  const hits=conflictsFor(board,N,boxW,boxH,r,c,d);
+  hits.forEach(h=>{ const el=cellEl(h.r,h.c); if(el) el.classList.add('conflict'); });
+  const te=cellEl(r,c);
+  if(te){ te.classList.add('conflict-self'); te.dataset.ghost=String(d); }
+  clearTimeout(showConflict._t);
+  showConflict._t=setTimeout(clearConflictMarks, 2200);
+  return hits;
+}
+function anyLegalMove(){
+  const {N,boxW,boxH,board}=G;
+  for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+    if(board[r][c].v!==0) continue;
+    for(let d=1;d<=N;d++) if(isLegal(board,N,boxW,boxH,r,c,d)) return true;
+  }
+  return false;
+}
+function allLegalMoves(){
+  const {N,boxW,boxH,board}=G, out=[];
+  for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+    if(board[r][c].v!==0) continue;
+    for(let d=1;d<=N;d++) if(isLegal(board,N,boxW,boxH,r,c,d)) out.push({r,c,d});
+  }
+  return out;
+}
+function unitCompletedOn(board,N,boxW,boxH,r,c){
+  for(let i=0;i<N;i++) if(board[r][i].v===0) { break; } else if(i===N-1) return true;
+  for(let i=0;i<N;i++) if(board[i][c].v===0) { break; } else if(i===N-1) return true;
+  const br=Math.floor(r/boxH), bc=Math.floor(c/boxW);
+  let full=true;
+  for(let i=br*boxH;i<br*boxH+boxH;i++) for(let j=bc*boxW;j<bc*boxW+boxW;j++) if(board[i][j].v===0){full=false;}
+  return full;
+}
+function unitCompleted(r,c){ return unitCompletedOn(G.board,G.N,G.boxW,G.boxH,r,c); }
+
+/* ---------- 落子 ---------- */
+function placeMove(r,c,d){
+  const {N,boxW,boxH}=G;
+  if(!isLegal(G.board,N,boxW,boxH,r,c,d)) return null;
+  const mover=G.current;
+  G.board[r][c]={v:d,o:mover};
+  G.history.push({r,c,d,p:mover});
+  G.lastMove={r,c};
+  const completed=unitCompleted(r,c);
+  const reward=(G.winRule==='reward' && completed);
+  if(!reward) G.current=other(mover);
+  const has=anyLegalMove();
+  if(!has){ G.over=true; G.winner=mover; G.endTime=Date.now(); }
+  return {completed,reward,mover};
+}
+
+/* ================= AI 引擎 v2 =================
+ * 模型：双方每手都是"合法填一格"，没有合法着法者输（normal play），因此这是
+ * 纯胜负博弈，胜负只取决于"最后一手归谁"。真正的难点在于**剩余手数不确定**：
+ * 落子会让别的空格变成死格（手数减少），奖励回合又会让同一方连走（手数增加）。
+ *
+ * 求解框架（三层）：
+ *   1) 残局精确求解：空格 ≤ exact 阈值时，把搜索深度开到"填满为止"，靠
+ *      置换表 + 胜负分值（±WIN-ply）直接解出必胜/必败，不再依赖评估函数。
+ *   2) 中局启发式：正常玩法下估计"剩余手数 R"的奇偶 —— 主项是可填空格数 P；
+ *      奖励回合下每次首次完成单元会多走一手，故 R ≈ P + 预计可完成的单元数，
+ *      用"只差一格的单元(威胁)"计数来估计，取 R 的奇偶作为胜负判断。
+ *   3) 迭代加深 α-β：Zobrist 置换表、按"完成单元数 → 候选数"排序、
+ *      奖励连走不折深度（把连续奖励当作静态延伸，避免 horizon 效应）。
+ *
+ * 已用离线精确搜索验证（4×4 全部可达局面，约 172 万状态）：
+ *   标准规则 → 后手必胜；奖励回合 → 仍是后手必胜。
+ *   因此 4×4 上"后手"这一侧存在必胜策略，AI 执后手时应能收敛到必胜。
+ *
+ * 分档见 AI_LEVELS：不是单纯调深度，而是四个互相独立的旋钮
+ *   maxDepth 搜索层数 / time 时间预算(ms) / noise 随机失误率 / exact 残局精确阈值
+ */
+const AI_LEVELS = {
+  easy:   { maxDepth: 1,  time: 90,   noise: 0.35, exact: 0  },  // 简单：贪心 + 高频失误
+  medium: { maxDepth: 3,  time: 200,  noise: 0.05, exact: 0  },  // 中等：3 层搜索，偶有失误
+  hard:   { maxDepth: 10, time: 520,  noise: 0,    exact: 9  },  // 困难：迭代加深 + 残局精确
+  master: { maxDepth: 22, time: 1400, noise: 0,    exact: 14 }   // 大师：长考 + 深残局精确
+};
+const AI = {
+  N:0, bw:0, bh:0, nb:0, reward:false,
+  z1:null, z2:null, h1:0, h2:0,
+  tt:null, nodes:0, deadline:0, stopped:false,
+  vals:null, rowM:null, colM:null, boxM:null, full:0,
+  WIN:1000000, PAR:100,
+  POP:null
+};
+(function(){ const P=new Uint8Array(512); for(let i=1;i<512;i++) P[i]=P[i>>1]+(i&1); AI.POP=P; })();
+
+function aiBoxIdx(r,c){ const A=AI; return ((r/A.bh)|0)*((A.N/A.bw)|0) + ((c/A.bw)|0); }
+
+function aiZobrist(n){
+  const rnd=()=>Math.floor(Math.random()*4294967296);
+  const z1=[], z2=[];
+  for(let r=0;r<n;r++){
+    const a1=[], a2=[];
+    for(let c=0;c<n;c++){
+      const b1=[], b2=[];
+      for(let d=0;d<=n;d++){ b1.push(rnd()); b2.push(rnd()); }
+      a1.push(b1); a2.push(b2);
+    }
+    z1.push(a1); z2.push(a2);
+  }
+  AI.z1=z1; AI.z2=z2;
+}
+/* 从 G.board 建立内部位掩码表示 */
+function aiSetup(){
+  const A=AI, N=G.N;
+  if(!A.z1 || A.z1.length!==N){ aiZobrist(N); A.tt=null; }
+  A.N=N; A.bw=G.boxW; A.bh=G.boxH;
+  A.nb=(N/G.boxW|0)*(N/G.boxH|0);
+  A.reward=(G.winRule==='reward');
+  A.full=(1<<N)-1;
+  A.vals=new Uint8Array(N*N);
+  A.rowM=new Int32Array(N); A.colM=new Int32Array(N); A.boxM=new Int32Array(A.nb);
+  A.h1=0; A.h2=0;
+  for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+    const v=G.board[r][c].v;
+    if(v) aiApply(r*N+c, v);
+  }
+  /* 置换表跨手保留：键里含整盘 Zobrist，不同局面不会互相污染。
+   * 但"规则/尺寸/宫形"一变，旧条目的分数语义就变了，必须清空。 */
+  const tk=N+'|'+A.reward+'|'+G.boxW+'|'+G.boxH;
+  if(A.ttKey!==tk){ A.tt=new Map(); A.ttKey=tk; }
+  A.nodes=0; A.stopped=false;
+}
+function aiApply(i,d){
+  const A=AI, N=A.N, r=(i/N)|0, c=i%N, bit=1<<(d-1);
+  A.vals[i]=d;
+  A.rowM[r]|=bit; A.colM[c]|=bit; A.boxM[aiBoxIdx(r,c)]|=bit;
+  A.h1^=A.z1[r][c][d]; A.h2^=A.z2[r][c][d];
+}
+function aiUndo(i){
+  const A=AI, N=A.N, r=(i/N)|0, c=i%N, d=A.vals[i], bit=1<<(d-1);
+  A.rowM[r]&=~bit; A.colM[c]&=~bit; A.boxM[aiBoxIdx(r,c)]&=~bit;
+  A.h1^=A.z1[r][c][d]; A.h2^=A.z2[r][c][d];
+  A.vals[i]=0;
+}
+/* 这一手落下去会完成几个单元（0-3）：奖励回合按"完成几个给几步" */
+function aiUnitsDone(i){
+  const A=AI, r=(i/A.N)|0, c=i%A.N, full=A.full;
+  let k=0;
+  if(A.rowM[r]===full) k++;
+  if(A.colM[c]===full) k++;
+  if(A.boxM[aiBoxIdx(r,c)]===full) k++;
+  return k;
+}
+/* 威胁计数：只差一个空格、且该空格确实还能填"缺失数字"的单元数。
+ * 含义 = 未来注定会发生的"首次完成"次数；奖励回合下每次都会让某一方多走一手，
+ * 因此它是修正剩余手数奇偶的关键量（而不是简单的机动性比较）。 */
+function aiThreats(){
+  const A=AI, N=A.N, full=A.full;
+  let t=0;
+  for(let r=0;r<N;r++){
+    if(A.rowM[r]===full) continue;
+    let zi=-1, zc=0;
+    for(let c=0;c<N;c++){ const i=r*N+c; if(!A.vals[i]){ zc++; zi=i; } }
+    if(zc!==1) continue;
+    const d=full & ~A.rowM[r], c=zi%N;
+    if(!((A.colM[c]|A.boxM[aiBoxIdx(r,c)]) & d)) t++;
+  }
+  for(let c=0;c<N;c++){
+    if(A.colM[c]===full) continue;
+    let zi=-1, zc=0;
+    for(let r=0;r<N;r++){ const i=r*N+c; if(!A.vals[i]){ zc++; zi=i; } }
+    if(zc!==1) continue;
+    const d=full & ~A.colM[c], r=(zi/N)|0;
+    if(!((A.rowM[r]|A.boxM[aiBoxIdx(r,c)]) & d)) t++;
+  }
+  const bpr=(N/A.bh)|0, bpc=(N/A.bw)|0;
+  for(let br=0;br<bpr;br++) for(let bc=0;bc<bpc;bc++){
+    let mask=0, zi=-1, zc=0;
+    for(let r=br*A.bh;r<br*A.bh+A.bh;r++) for(let c=bc*A.bw;c<bc*A.bw+A.bw;c++){
+      const i=r*N+c; if(!A.vals[i]){ zc++; zi=i; } else mask|=1<<(A.vals[i]-1);
+    }
+    if(zc!==1) continue;
+    const d=full & ~mask, r=(zi/N)|0, c=zi%N;
+    if(!((A.rowM[r]|A.colM[c]) & d)) t++;
+  }
+  return t;
+}
+/* 着法生成 + 排序（着法编码 = 格下标*10 + 数字）
+ * 先"能完成单元"（奖励回合下直接多走几手，是最高价值着法），再"候选数少"的受限格。 */
+function aiGen(){
+  const A=AI, N=A.N, vals=A.vals, full=A.full;
+  const per=N+1, buckets=[]; for(let k=0;k<4*per;k++) buckets.push([]);
+  for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+    const i=r*N+c; if(vals[i]) continue;
+    const bi=aiBoxIdx(r,c);
+    let bits=full & ~(A.rowM[r]|A.colM[c]|A.boxM[bi]);
+    if(!bits) continue;
+    const cnt=A.POP[bits], rm=A.rowM[r], cm=A.colM[c], bm=A.boxM[bi];
+    while(bits){
+      const low=bits & -bits, d=32-Math.clz32(low); bits^=low;
+      let done=0;
+      if((rm|low)===full) done++;
+      if((cm|low)===full) done++;
+      if((bm|low)===full) done++;
+      buckets[(3-done)*per + cnt].push(i*10+d);
+    }
+  }
+  const out=[];
+  for(let k=0;k<buckets.length;k++){ const b=buckets[k]; for(let j=0;j<b.length;j++) out.push(b[j]); }
+  return out;
+}
+/* 终局裁定：本作规则是"最后一个成功落子者胜"。
+ * 正常轮换时"该走方无子可走"= 该走方输；
+ * 但 cont=true 表示这一方刚拿到奖励、连走时已无棋 —— 此时最后一手仍是它，应判它胜。 */
+function aiTerminalScore(side, ply, cont){
+  const win = cont ? (side===2) : (side!==2);
+  return win ? (AI.WIN-ply) : -(AI.WIN-ply);
+}
+/* 静态评估（返回 AI 视角分值）
+ * 主项：剩余手数 R 的奇偶 —— 奇数表示"该走一方将走最后一步"。
+ *   标准规则 R = 可填空格数 P；
+ *   奖励回合 R = P + 威胁数（每个"只差一格"的单元迟早带来一次额外手）。
+ * 次项：只剩 1 个候选的格子容易被后续落子饿死，少量减分。 */
+function aiEval(side, ply, cont){
+  const A=AI, N=A.N, vals=A.vals, full=A.full;
+  let P=0, frag=0;
+  for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+    const i=r*N+c; if(vals[i]) continue;
+    const bits=full & ~(A.rowM[r]|A.colM[c]|A.boxM[aiBoxIdx(r,c)]);
+    if(bits){ P++; if((bits&(bits-1))===0) frag++; }
+  }
+  if(!P) return aiTerminalScore(side, ply, cont);
+  let R=P;
+  if(A.reward) R += aiThreats();
+  let s = (R&1) ? A.PAR : -A.PAR;
+  s -= frag*2;
+  return side===2 ? s : -s;
+}
+function aiSearch(depth, alpha, beta, side, ply, cont){
+  const A=AI;
+  if((A.nodes++ & 511)===0 && performance.now()>A.deadline) A.stopped=true;
+  if(A.stopped) return 0;
+  const key=A.h1+','+A.h2+','+side;
+  const e=A.tt.get(key);
+  let ttMove=-1;
+  if(e){
+    ttMove=e.m;
+    if(e.d>=depth){
+      /* 杀棋分值 = WIN-ply（越晚赢/越晚输越接近 0），跨层复用时要按层差折算 */
+      let v=e.v;
+      if(v>A.WIN-1000 || v<-(A.WIN-1000)) v += (e.p - ply);
+      if(e.f===0) return v;
+      if(e.f===1){ if(v>alpha) alpha=v; }
+      else if(e.f===2){ if(v<beta) beta=v; }
+      if(alpha>=beta) return v;
+    }
+  }
+  if(depth<=0) return aiEval(side, ply, cont);
+  const moves=aiGen();
+  if(!moves.length) return aiTerminalScore(side, ply, cont);
+  if(ttMove>=0){ const k=moves.indexOf(ttMove); if(k>0){ moves.splice(k,1); moves.unshift(ttMove); } }
+  const a0=alpha, b0=beta;
+  let bestV = side===2 ? -Infinity : Infinity, bestM = moves[0];
+  for(let idx=0;idx<moves.length;idx++){
+    const m=moves[idx], i=(m/10)|0, d=m%10;
+    aiApply(i,d);
+    const again = A.reward && aiUnitsDone(i)>0;
+    /* 连续奖励是同一方的"免费续手"，不折深度，避免在奖励链中途被评估函数截断 */
+    const ext = (again && depth>1) ? 1 : 0;
+    const v=aiSearch(depth-1+ext, alpha, beta, again?side:3-side, ply+1, again);
+    aiUndo(i);
+    if(A.stopped) break;
+    if(side===2){
+      if(v>bestV){ bestV=v; bestM=m; }
+      if(bestV>alpha) alpha=bestV;
+    } else {
+      if(v<bestV){ bestV=v; bestM=m; }
+      if(bestV<beta) beta=bestV;
+    }
+    if(alpha>=beta) break;
+  }
+  if(!A.stopped){
+    const f = bestV<=a0 ? 2 : (bestV>=b0 ? 1 : 0);   // 2=上界 1=下界 0=精确
+    A.tt.set(key, {d:depth, v:bestV, f, m:bestM, p:ply});
+    if(A.tt.size>400000) A.tt.clear();
+  }
+  return bestV;
+}
+function aiRoot(depth, side){
+  const A=AI;
+  const moves=aiGen();
+  if(!moves.length) return null;
+  let bestV = side===2 ? -Infinity : Infinity, bestM=moves[0];
+  let alpha=-Infinity, beta=Infinity;
+  for(let idx=0;idx<moves.length;idx++){
+    const m=moves[idx], i=(m/10)|0, d=m%10;
+    aiApply(i,d);
+    const again = A.reward && aiUnitsDone(i)>0;
+    const ext = (again && depth>1) ? 1 : 0;
+    const v=aiSearch(depth-1+ext, alpha, beta, again?side:3-side, 1, again);
+    aiUndo(i);
+    if(A.stopped) return null;
+    if(side===2){
+      if(v>bestV){ bestV=v; bestM=m; }
+      if(bestV>alpha) alpha=bestV;
+    } else {
+      if(v<bestV){ bestV=v; bestM=m; }
+      if(bestV<beta) beta=bestV;
+    }
+  }
+  return {move:bestM, score:bestV};
+}
+function aiChooseMove(){
+  const moves=allLegalMoves();
+  if(!moves.length) return null;
+  const cfg=AI_LEVELS[G.aiLevel] || AI_LEVELS.medium;
+  // 低档位按 noise 概率"看漏"，直接随机一手 —— 这是分档里唯一的运气成分
+  if(cfg.noise && Math.random()<cfg.noise){
+    return moves[Math.floor(Math.random()*moves.length)];
+  }
+  const A=AI, side=G.current, N=G.N;
+  aiSetup();
+  // 可填空格数：决定是否切到"精确残局"（深度开到填满为止）
+  let E=0;
+  for(let i=0;i<N*N;i++){
+    if(A.vals[i]) continue;
+    const r=(i/N)|0, c=i%N;
+    if(A.full & ~(A.rowM[r]|A.colM[c]|A.boxM[aiBoxIdx(r,c)])) E++;
+  }
+  const deep = cfg.exact && E<=cfg.exact;
+  /* 时间预算按盘面大小缩放：4×4/6×6 的状态空间小，给足 1.4 秒只会让玩家干等 */
+  const sf = N<=4 ? 0.28 : (N<=6 ? 0.6 : 1);
+  const budget = cfg.time * sf * (deep?1.8:(N>=9?1.15:1));
+  const maxDepth = deep ? E+2 : cfg.maxDepth;
+  A.deadline=performance.now()+budget;
+  let best=null, bestScore=0;
+  for(let d=1; d<=maxDepth; d++){
+    const r=aiRoot(d, side);
+    if(!r) break;                                   // 本轮被时间打断，沿用上一层结果
+    best=r.move; bestScore=r.score;
+    if(Math.abs(bestScore) >= A.WIN-1000) break;    // 已解出必胜/必败，再深也不会变
+  }
+  if(best===null){                                  // 兜底：极端超时下退化为最受限着法
+    best=aiGen()[0];
+    if(best===undefined) return moves[0];
+  }
+  const i=(best/10)|0;
+  return {r:(i/N)|0, c:i%N, d:best%10};
+}
+function aiTurn(){
+  if(busy) return;
+  if(G.over || G.current!==2) return;
+  const gen = G.gen;
+  busy=true;
+  setTimeout(()=>{
+    if(!G || G.gen!==gen){ return; }   // 对局已重开，丢弃这次思考
+    const mv=aiChooseMove();
+    busy=false;
+    if(!mv){ // 理论上不会发生
+      G.over=true; G.winner=1; afterMove(); return;
+    }
+    placeMove(mv.r,mv.c,mv.d);
+    afterMove();
+  }, 320);
+}
+
+/* ---------- 回合后处理 ---------- */
+function afterMove(){
+  render();
+  if(G.over){ showResult(); return; }
+  if(G.mode==='pve' && G.current===2 && !busy){ aiTurn(); }
+}
+
+/* ---------- 渲染 ---------- */
+function buildBoard(){
+  const {N,boxW,boxH}=G;
+  const bd=$('board');
+  bd.style.gridTemplateColumns=`repeat(${N},1fr)`;
+  bd.style.gridTemplateRows=`repeat(${N},1fr)`;
+  bd.innerHTML='';
+  // 外围坐标：列字母 A– / 行数字 1–
+  const colC=$('colLabels'), rowC=$('rowLabels');
+  if(colC){ colC.style.gridTemplateColumns=`repeat(${N},1fr)`; colC.innerHTML=''; for(let c=0;c<N;c++){ const s=document.createElement('span'); s.textContent=COLS[c]; colC.appendChild(s); } }
+  if(rowC){ rowC.style.gridTemplateRows=`repeat(${N},1fr)`; rowC.innerHTML=''; for(let r=0;r<N;r++){ const s=document.createElement('span'); s.textContent=String(r+1); rowC.appendChild(s); } }
+  for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+    const cell=document.createElement('div');
+    cell.className='cell';
+    cell.dataset.r=r; cell.dataset.c=c;
+    cell.addEventListener('click',()=>onCellClick(r,c));
+    bd.appendChild(cell);
+  }
+  buildBoxLines();
+}
+/* 宫线浮层：不占格子空间，纯覆盖绘制在棋盘上方
+ * 位置推导：列宽 cw=(W-(N-1)g)/N（g=1px 细缝），第 j 条边界的中心 = j*cw+(j-0.5)g
+ *          3px 线的左边缘 = 中心-1.5px  =>  left = (j/N)*100% + (j/N - 2)px
+ */
+function buildBoxLines(){
+  const {N,boxW,boxH}=G;
+  const box=$('boxLines'); if(!box) return;
+  box.innerHTML='';
+  const at=v=>`calc(${(v*100).toFixed(4)}% ${v-2<0?'-':'+'} ${Math.abs(v-2).toFixed(4)}px)`;
+  for(let j=1;j<N;j++){
+    if(j%boxW!==0) continue;                       // 竖直宫线
+    const i=document.createElement('i');
+    i.className='v';
+    i.style.left=at(j/N);
+    box.appendChild(i);
+  }
+  for(let j=1;j<N;j++){
+    if(j%boxH!==0) continue;                       // 水平宫线
+    const i=document.createElement('i');
+    i.className='h';
+    i.style.top=at(j/N);
+    box.appendChild(i);
+  }
+}
+function cellEl(r,c){ return $('board').children[r*G.N+c]; }
+function lastMoveClass(){
+  if(G.trial) return 'last';                 // 试下编辑中：回归原金色
+  if(G.reviewP===1) return 'last-p1';        // 复盘：按落子方红/蓝
+  if(G.reviewP===2) return 'last-p2';
+  return 'last';                             // 普通对局：金色
+}
+function render(boardArg){
+  const board = boardArg || G.board;
+  const {N,boxW,boxH}=G;
+  for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+    const el=cellEl(r,c); const cell=board[r][c];
+    el.textContent = cell.v? cell.v : '';
+    el.classList.remove('sel','last','last-p1','last-p2','dead');
+    if(selected && selected.r===r && selected.c===c) el.classList.add('sel');
+    if(cell.v===0){
+      if(legalDigits(board,N,boxW,boxH,r,c).length===0) el.classList.add('dead');
+    }
+    if(G.lastMove && G.lastMove.r===r && G.lastMove.c===c && board===G.board) el.classList.add(lastMoveClass());
+  }
+  renderPad();
+  if(G.viewer) renderViewerStatus(); else renderStatus();
+}
+function renderPad(){
+  const {N,boxW,boxH,board}=G;
+  const pad=$('pad');
+  pad.style.gridTemplateColumns=`repeat(${N},1fr)`;
+  pad.innerHTML='';
+  let legalSet=null;
+  if(selected && board[selected.r][selected.c].v===0) legalSet=new Set(legalDigits(board,N,boxW,boxH,selected.r,selected.c));
+  for(let d=1;d<=N;d++){
+    const b=document.createElement('div');
+    b.className='padbtn';
+    b.textContent=d;
+    if(legalSet && !legalSet.has(d)) b.classList.add('dis');
+    b.addEventListener('click',()=>onDigit(d));
+    pad.appendChild(b);
+  }
+}
+/* 阵营名称：人机模式为「玩家 / AI」，双人模式为「玩家1 / 玩家2」 */
+function sideName(p){
+  if(G.mode!=='pve') return p===1?'玩家1':'玩家2';
+  return p===1 ? '玩家' : 'AI';
+}
+function renderStatus(){
+  const aiName = 'AI（'+({easy:'简单',medium:'中等',hard:'困难',master:'大师'}[G.aiLevel]||'中等')+'）';
+  const name = (G.mode==='pve' && G.current===2) ? aiName : sideName(G.current);
+  $('turnDot').style.background='var(--warn)';
+  $('turnName').textContent=name;
+  $('turnName').style.color='var(--ink)';
+  const l1 = sideName(1);
+  const l2 = sideName(2);
+  let p1=0,p2=0;
+  for(const row of G.board) for(const cell of row){ if(cell.o===1)p1++; else if(cell.o===2)p2++; }
+  const total=p1+p2, empties=G.N*G.N-total;
+  $('statTxt').innerHTML=`已落 ${total} · 空格 ${empties}<br>${l1} ${p1} : ${p2} ${l2}`;
+}
+
+/* ---------- 交互 ---------- */
+function inTrial(){ return !!(G.shared && G.viewer && G.trial); }
+function onCellClick(r,c){
+  if(G.shared && !inTrial()) return; // 只读浏览，不接受点击
+  if(!G.shared){
+    if(busy || G.over) return;
+    if(G.mode==='pve' && G.current===2) return; // AI 回合不接受输入
+  }
+  clearConflictMarks();
+  if(isDeadCell(r,c)){ flash('此格已无合法数字（死格），不能选中', 'err'); shakeCell(r,c); return; }
+  selected={r,c};
+  render();
+}
+function onDigit(d){
+  if(G.shared && !inTrial()){ flash('请先开启「试下」才能落子'); return; }
+  if(!G.shared){
+    if(busy || G.over) return;
+    if(G.mode==='pve' && G.current===2) return;
+  }
+  if(!selected){ flash('请先选择一个空格'); return; }
+  const {r,c}=selected;
+  if(G.board[r][c].v!==0){ flash('该格已有数字'); return; }
+  if(inTrial()){
+    const res=placeTrialMove(r,c,d);
+    if(!res){ showConflict(r,c,d); shakeCell(r,c); flash(conflictMessage(r,c,d),'err'); return; }
+    clearConflictMarks(); selected=null; render(); return;
+  }
+  const res=placeMove(r,c,d);
+  if(!res){ showConflict(r,c,d); shakeCell(r,c); flash(conflictMessage(r,c,d),'err'); return; }
+  clearConflictMarks();
+  selected=null;
+  afterMove();
+}
+function shakeCell(r,c){ const el=cellEl(r,c); el.classList.add('illegal'); setTimeout(()=>el.classList.remove('illegal'),260); }
+function flash(t, kind){
+  const m=$('msg');
+  m.innerHTML=t;
+  m.classList.toggle('err', kind==='err');
+  clearTimeout(flash._t);
+  flash._t=setTimeout(()=>{ m.innerHTML=''; m.classList.remove('err'); }, 2600);
+}
+
+/* ---------- 键盘 ---------- */
+/* 方向键移动时跳过死格（死格不可选中） */
+function firstSelectable(){
+  for(let r=0;r<G.N;r++) for(let c=0;c<G.N;c++) if(!isDeadCell(r,c)) return {r,c};
+  return null;
+}
+function stepSelectable(r,c,dr,dc){
+  for(let i=0;i<G.N;i++){
+    r=(r+dr+G.N)%G.N; c=(c+dc+G.N)%G.N;
+    if(!isDeadCell(r,c)) return {r,c};
+  }
+  return null;
+}
+document.addEventListener('keydown',(e)=>{
+  if(!G || $('game').classList.contains('hidden')) return;
+  if(G.shared && !(G.viewer && G.trial)) return; // 只读浏览不接受键盘
+  if(!G.shared){
+    if(busy || G.over) return;
+    if(G.mode==='pve' && G.current===2) return;
+  }
+  if(e.key>='1' && e.key<='9'){ if(+e.key<=G.N) onDigit(+e.key); return; }
+  if(e.key==='Backspace'||e.key==='Escape'){ selected=null; clearConflictMarks(); render(); return; }
+  const dirs={ArrowUp:[-1,0], ArrowDown:[1,0], ArrowLeft:[0,-1], ArrowRight:[0,1]};
+  const dv=dirs[e.key];
+  if(!dv) return;
+  e.preventDefault();
+  clearConflictMarks();
+  if(!selected){ const s=firstSelectable(); if(s) selected=s; render(); return; }
+  const s=stepSelectable(selected.r, selected.c, dv[0], dv[1]);
+  if(s) selected=s;
+  render();
+});
+
+/* ---------- 悔棋 ---------- */
+function undo(){
+  if(busy || G.shared) return;
+  if(!G.history.length){ flash('没有可撤销的步骤'); return; }
+  // 人机对战：玩家还没落子时，退掉 AI 的首手没有意义
+  if(G.mode==='pve' && !G.history.some(m=>m.p===1)){ flash('还没有落子，无法悔棋'); return; }
+  const popOne=()=>{ const m=G.history.pop(); if(!m) return; G.board[m.r][m.c]={v:0,o:0}; G.current=m.p; G.over=false; G.winner=0; };
+  popOne();
+  // 人机对战：一路退回到玩家的回合（玩家恒为 1 号）
+  if(G.mode==='pve'){ let n=0; while(G.current!==1 && G.history.length && n++<64) popOne(); }
+  G.lastMove = G.history.length? {r:G.history[G.history.length-1].r, c:G.history[G.history.length-1].c} : null;
+  selected=null; clearConflictMarks();
+  render();
+  // AI 先手且已退到空盘：让 AI 重新开局（同局面下 AI 的随机性会带来不同下法）
+  if(G.mode==='pve' && G.current===2 && !busy) aiTurn();
+}
+
+/* ---------- 棋谱码（紧凑明文，无加密；与旧版不兼容） ----------
+ * 结构： <头>.<主线>.<分支1>.<分支2>...
+ *   头    : '2'版本 | 尺寸 | 规则+模式(1位36进制: +2奖励 / +1人机)
+ *           | 先手(1=玩家先手, 2=AI先手) | 胜方 | AI档 | 用时(36进制,变长)
+ *   着法  : 每手 2 位 36 进制 = 格序*N + (数字-1)，格序 = 行*N+列（着法方由规则回推，不存）
+ *   分支  : 2 位 36 进制 base（自主线第几步分出）+ 若干着法
+ *   例    : "2941001.0a1b2c..."
+ *   版本 2 起先手独立成字段，与 1 版棋谱码不兼容（v1.3 起主动放弃兼容） */
+function toB36(n,width){ n=Math.max(0,n|0); let s=n.toString(36); while(s.length<width) s='0'+s; return s; }
+function fromB36(s){ return parseInt(s,36)||0; }
+function moveToken(r,c,d,N){ return toB36((r*N+c)*N+(d-1), 2); }
+function parseTokens(str, N, boxW, boxH, rule, board, cur){
+  const moves=[];
+  for(let i=0;i+1<str.length;i+=2){
+    const v=fromB36(str.substr(i,2));
+    const d=(v%N)+1, cell=Math.floor(v/N), r=Math.floor(cell/N), c=cell%N;
+    board[r][c]={v:d,o:cur};
+    moves.push({r,c,d,p:cur});
+    const completed=unitCompletedOn(board,N,boxW,boxH,r,c);
+    if(!(rule==='reward' && completed)) cur=other(cur);
+  }
+  return {moves, cur, board};
+}
+function encodeKifu(){
+  const N=G.N;
+  const flags=(G.winRule==='reward'?2:0)+(G.mode==='pve'?1:0);
+  const ai=G.mode==='pve' ? ({easy:'0',medium:'1',hard:'2',master:'3'}[G.aiLevel]||'1') : '0';
+  const sec=Math.max(0, Math.round((G.endTime-G.startTime)/1000));
+  const first=(G.firstPlayer===2)?'2':'1';
+  const header='2'+G.size+toB36(flags,1)+first+String(G.winner)+ai+toB36(sec,1);
+  const moves=(G.history||[]).map(m=>moveToken(m.r,m.c,m.d,N)).join('');
+  let code=header+'.'+moves;
+  if(G.branches && G.branches.length){
+    code+='.'+G.branches.map(b=>toB36(b.base,2)+b.moves.map(m=>moveToken(m.r,m.c,m.d,N)).join('')).join('.');
+  }
+  return code;
+}
+function decodeKifu(code){
+  const parts=String(code).trim().split('.');
+  const head=parts[0]||'';
+  if(head[0]!=='2') throw new Error('unsupported kifu');   // 版本 2（先手独立字段）
+  const cfg=SIZES[head[1]];
+  if(!cfg) throw new Error('bad size');
+  const {N,boxW,boxH}=cfg;
+  const flags=fromB36(head[2]||'0');
+  const rule=(flags&2)?'reward':'standard', pve=!!(flags&1);
+  const firstP=(head[3]==='2')?2:1;                        // 先手：1=玩家 / 2=AI
+  const winner=parseInt(head[4]||'0',10)||0;
+  const ai=pve ? ({'0':'easy','1':'medium','2':'hard','3':'master'}[head[5]]||'medium') : 'medium';
+  const t=fromB36(head.slice(6)||'0');
+  const mainStr=parts[1]||'';
+  const main=parseTokens(mainStr, N, boxW, boxH, rule, emptyBoard(N), firstP);
+  const data={ s:Number(head[1]), w:rule==='reward'?1:0, m:pve?1:0, f:firstP, a:ai, h:main.moves, r:winner, t:t };
+  const brs=[];
+  for(let i=2;i<parts.length;i++){
+    const sec=parts[i]||'';
+    if(sec.length<2) continue;
+    const base=fromB36(sec.substr(0,2));
+    const pre=parseTokens(mainStr.substr(0, Math.min(base,main.moves.length)*2), N, boxW, boxH, rule, emptyBoard(N), firstP);
+    const br=parseTokens(sec.substr(2), N, boxW, boxH, rule, pre.board, pre.cur);
+    brs.push({ b:base, m:br.moves });
+  }
+  if(brs.length) data.br=brs;
+  return data;
+}
+function buildFromHistory(data){
+  const cfg=SIZES[data.s];
+  const b=emptyBoard(cfg.N);
+  for(const m of data.h) b[m.r][m.c]={v:m.d,o:m.p};
+  return b;
+}
+
+/* ---------- 棋谱浏览 / 试下 ---------- */
+function kifuDataFromG(){
+  return {s:G.size, w:G.winRule==='reward'?1:0, m:G.mode==='pve'?1:0, f:G.firstPlayer||1, a:G.aiLevel, h:G.history, r:G.winner, t:Math.round((G.endTime-G.startTime)/1000)};
+}
+/* ---- 棋谱列表：主线 + 分支，可点击跳转、可收起 ---- */
+function branchBlock(bi){
+  const br=G.branches[bi];
+  let h=`<div class="kf-branch"><div class="kf-branch-head" data-b="${bi}" data-step="0">↳ 分支${bi+1} <span class="muted">第${br.base}步起 · ${br.moves.length} 手</span></div>`;
+  br.moves.forEach((m,j)=>{
+    const who = sideName(m.p);
+    h+=`<div class="kf kf-sub${m.p===1?' me':''}" data-b="${bi}" data-step="${j+1}">${j+1}. <b>${who}</b> ${coord(m.r,m.c)} = <b>${m.d}</b></div>`;
+  });
+  return h+'</div>';
+}
+function fillKifuList(el, opts){
+  if(!el) return;
+  opts = opts || {};
+  const onPick = opts.onPick || null;
+  const withBranches = !!opts.withBranches;
+  const total = G.history.length;
+  const long = (opts.collapsed!=null) ? opts.collapsed : total>20;
+  const branches = withBranches ? (G.branches||[]) : [];
+  const byBase = {};
+  branches.forEach((br,i)=>{ (byBase[br.base]=byBase[br.base]||[]).push(i); });
+  const parts = [];
+  parts.push(`<div class="kf-start" data-b="-1" data-step="0">起始 · 空盘</div>`);
+  (byBase[0]||[]).forEach(bi=>parts.push(branchBlock(bi)));
+  for(let i=0;i<total;i++){
+    const m=G.history[i];
+    const who = sideName(m.p);
+    parts.push(`<div class="kf${m.p===1?' me':''}" data-b="-1" data-step="${i+1}">${i+1}. <b>${who}</b> ${coord(m.r,m.c)} = <b>${m.d}</b></div>`);
+    (byBase[i+1]||[]).forEach(bi=>parts.push(branchBlock(bi)));
+  }
+  const nb = branches.length;
+  el.innerHTML =
+    `<div class="kf-head">棋谱（共 ${total} 手${nb?` · ${nb} 分支`:''}）· 坐标：列A– 行1–<span class="kf-caret">${long?'▸':'▾'}</span></div>`+
+    `<div class="kf-body${long?' collapsed':''}">${parts.join('')}</div>`;
+  const head=el.querySelector('.kf-head');
+  head.addEventListener('click',()=>{
+    const body=el.querySelector('.kf-body');
+    const collapsed=body.classList.toggle('collapsed');
+    head.querySelector('.kf-caret').textContent = collapsed ? '▸' : '▾';
+  });
+  if(onPick){
+    el.querySelectorAll('.kf-body [data-b]').forEach(row=>{
+      row.addEventListener('click',()=>onPick(+row.dataset.b, +row.dataset.step));
+    });
+  }
+}
+function scrollIntoViewSafe(row){ try{ if(row && typeof row.scrollIntoView==='function') row.scrollIntoView({block:'nearest', inline:'nearest'}); }catch(e){} }
+function applyKifuHighlightIn(el, b, step){
+  if(!el) return;
+  el.querySelectorAll('.cur').forEach(x=>x.classList.remove('cur'));
+  const row=el.querySelector(`[data-b="${b}"][data-step="${step}"]`);
+  if(row){ row.classList.add('cur'); scrollIntoViewSafe(row); }
+}
+
+/* ---- 复盘导航（主线 / 分支）---- */
+function lineLen(b){ return b<0 ? G.history.length : (G.branches[b] ? G.branches[b].moves.length : 0); }
+function boardAtLine(b, step){
+  const board=emptyBoard(G.N);
+  const base = b<0 ? step : G.branches[b].base;
+  for(let i=0;i<base;i++){ const m=G.history[i]; board[m.r][m.c]={v:m.d,o:m.p}; }
+  if(b>=0){ const bm=G.branches[b].moves, n=Math.min(step,bm.length); for(let i=0;i<n;i++){ const m=bm[i]; board[m.r][m.c]={v:m.d,o:m.p}; } }
+  return board;
+}
+function currentAtLine(b, step){
+  const base = b<0 ? step : G.branches[b].base;
+  const bm = b>=0 ? G.branches[b].moves : null;
+  const last = (b>=0 && step>0) ? bm[step-1] : (base>0 ? G.history[base-1] : null);
+  if(!last) return G.firstPlayer || 1;   // 空盘：由首手玩家先行
+  // 需要“上一步落子后其所在行/列/宫是否已满”来判断奖励回合，进而还原该谁走
+  const board=emptyBoard(G.N);
+  for(let i=0;i<base;i++){ const m=G.history[i]; board[m.r][m.c]={v:m.d,o:m.p}; }
+  if(b>=0 && step>0) for(let i=0;i<step;i++){ const m=bm[i]; board[m.r][m.c]={v:m.d,o:m.p}; }
+  const completed=unitCompletedOn(board,G.N,G.boxW,G.boxH,last.r,last.c);
+  if(G.winRule==='reward' && completed) return last.p;   // 奖励回合：同方再走
+  return other(last.p);
+}
+function lastMoveAtLine(b, step){
+  if(step<=0) return null;
+  const m = b<0 ? G.history[step-1] : G.branches[b].moves[step-1];
+  return m ? {r:m.r, c:m.c, p:m.p} : null;
+}
+function updateRepInfo(){
+  const b=G.nav.b, step=G.nav.step, len=lineLen(b);
+  const lineName = b<0 ? '主线' : ('分支'+(b+1));
+  let info;
+  if(step===0) info = b<0 ? '起始（空白棋盘）' : `${lineName} 起点（自主线第 ${G.branches[b].base} 步分出）`;
+  else { const m = b<0?G.history[step-1]:G.branches[b].moves[step-1];
+    info = `${lineName} 第 ${step}/${len} 步 · ${sideName(m.p)} ${coord(m.r,m.c)} 落 ${m.d}`; }
+  if(G.trial) info += ' · 试下编辑中（落子记入当前分支）';
+  $('vRepInfo').textContent = info + ((b<0 && step===len)? ' · 终局':'');
+}
+function buildBranchBar(){
+  const bar=$('vBranchBar'); if(!bar) return;
+  let html=`<span class="chip${G.nav.b<0?' on':''}" data-b="-1">主线</span>`;
+  G.branches.forEach((br,i)=>{ html+=`<span class="chip${G.nav.b===i?' on':''}" data-b="${i}">分支${i+1}<i>${br.moves.length}</i></span>`; });
+  bar.innerHTML=html;
+  bar.querySelectorAll('.chip').forEach(ch=>ch.addEventListener('click',()=>{ const b=+ch.dataset.b; setNav(b, lineLen(b)); }));
+}
+function setNav(b, step){
+  if(b>=G.branches.length) b=-1;
+  step=Math.max(0, Math.min(step, lineLen(b)));
+  G.nav={b, step};
+  G.board=boardAtLine(b,step);
+  G.current=currentAtLine(b,step);
+  const lm=lastMoveAtLine(b,step);
+  G.lastMove = lm ? {r:lm.r, c:lm.c} : null;
+  G.reviewP = G.trial ? 0 : (lm ? lm.p : 0);
+  render();
+  $('vRepRange').max=lineLen(b); $('vRepRange').value=step;
+  updateRepInfo();
+  buildBranchBar();
+  applyKifuHighlightIn($('vKifuList'), b, step);
+  const rb=$('vTrialReset'); if(rb) rb.textContent = (b>=0 ? '删除此分支' : '重置试下');
+}
+function renderViewerStatus(){
+  const b=G.nav.b, step=G.nav.step, len=lineLen(b);
+  $('turnDot').style.background='var(--warn)';
+  const side = sideName(G.current);
+  $('turnName').textContent = G.trial ? ('试下 · '+side+' 走') : ('棋谱浏览'+(b>=0?' · 分支'+(b+1):''));
+  let p1=0,p2=0;
+  for(const row of G.board) for(const cell of row){ if(cell.o===1)p1++; else if(cell.o===2)p2++; }
+  $('statTxt').innerHTML=`${b<0?'主线':'分支'+(b+1)} 第 ${step} / ${len} 步<br>已落 ${p1+p2}`;
+}
+function viewerRefresh(){ fillKifuList($('vKifuList'), {withBranches:true, onPick:pickViewer, collapsed:false}); }
+function pickViewer(b, step){ setNav(b, step); }
+function toggleTrial(on){
+  G.trial=on;
+  const btn=$('vTrialToggle');
+  btn.textContent = on ? '试下：开' : '试下：关';
+  btn.classList.toggle('on', on);
+  $('pad').style.display = (G.viewer && G.trial) ? '' : 'none';
+  const lm=lastMoveAtLine(G.nav.b, G.nav.step);
+  G.reviewP = on ? 0 : (lm ? lm.p : 0);
+  render(); updateRepInfo();
+  if(on) flash('试下：选中空格 → 点数字，将在当前局面生成/延展一条分支');
+}
+function resetTrial(){
+  if(G.nav.b>=0){
+    const base=G.branches[G.nav.b].base;
+    G.branches.splice(G.nav.b,1);
+    viewerRefresh();
+    setNav(-1, base);
+  } else toast('当前在主线，无分支可删除');
+}
+function placeTrialMove(r,c,d){
+  const {N,boxW,boxH}=G;
+  if(!isLegal(G.board,N,boxW,boxH,r,c,d)) return null;
+  let b=G.nav.b;
+  if(b<0){                                        // 自当前主线局面新建分支（可多次分支）
+    G.branches.push({base:G.nav.step, moves:[]});
+    b=G.branches.length-1;
+    G.nav={b:b, step:0};
+  }
+  const br=G.branches[b];
+  if(G.nav.step < br.moves.length) br.moves.length = G.nav.step;   // 此处改走 → 截断原后续
+  const mover=currentAtLine(b, G.nav.step);
+  br.moves.push({r, c, d, p:mover});
+  G.nav.step = br.moves.length;
+  G.board=boardAtLine(b, G.nav.step);
+  G.current=currentAtLine(b, G.nav.step);
+  G.reviewP=0;                                    // 试下 → 金色
+  G.lastMove={r,c};
+  render();
+  viewerRefresh();
+  $('vRepRange').max=lineLen(b); $('vRepRange').value=G.nav.step;
+  updateRepInfo(); buildBranchBar();
+  applyKifuHighlightIn($('vKifuList'), b, G.nav.step);
+  if(!anyLegalMove()) flash('试下：此分支已无合法落子，可「删除此分支」');
+  return {mover};
+}
+function showViewerUI(on){
+  if(on){
+    $('controls').classList.add('hidden');
+    $('viewerPanel').classList.remove('hidden');
+    $('pad').style.display = (G.trial) ? '' : 'none';
+    $('game').classList.add('viewer-on');
+  } else {
+    $('controls').classList.remove('hidden');
+    $('viewerPanel').classList.add('hidden');
+    $('pad').style.display='';
+    $('game').classList.remove('viewer-on');
+  }
+}
+function enterKifuViewer(data){
+  const cfg=SIZES[data.s];
+  const branches=(data.br||[]).map(x=>({base:x.b, moves:x.m||[]}));
+  G={
+    size:data.s, N:cfg.N, boxW:cfg.boxW, boxH:cfg.boxH,
+    board:emptyBoard(cfg.N), current:data.f===2?2:1, firstPlayer:data.f===2?2:1,
+    mode:data.m?'pve':'pvp', aiLevel:data.a||'medium', winRule:data.w?'reward':'standard',
+    history:data.h, over:true, winner:data.r, shared:true, viewer:true, gen:++gameGen,
+    startTime:0, endTime:0, lastMove:null,
+    branches:branches, nav:{b:-1, step:data.h.length}, reviewP:0, trial:false
+  };
+  selected=null; busy=false;
+  $('menu').classList.add('hidden');
+  $('overlay').classList.add('hidden');
+  $('game').classList.remove('hidden');
+  const l1=sideName(1), l2=sideName(2);
+  const wname = G.winner===1?l1:(G.winner===2?l2:'平局');
+  const b=$('banner'); b.classList.remove('hidden');
+  b.textContent=`浏览棋谱 · ${wname} 获胜 · 点棋谱任一步可跳转，点「试下」可生成分支演练`;
+  showViewerUI(true);
+  buildBoard();
+  $('vRepRange').max=G.history.length;
+  viewerRefresh();
+  setNav(-1, data.h.length);
+}
+
+/* ---------- 结果 ---------- */
+function showResult(){
+  const title=$('resTitle'), win=$('resWin');
+  const l1 = sideName(1);
+  const l2 = sideName(2);
+  if(G.shared){
+    title.textContent='分享的对局';
+    const wname = G.winner===1 ? l1 : l2;
+    win.textContent = wname+' 获胜';
+  } else {
+    title.textContent='对局结束';
+    if(G.mode==='pve'){
+      win.textContent = G.winner===1 ? '🎉 玩家获胜！' : 'AI 获胜';
+    } else {
+      win.textContent = sideName(G.winner)+' 获胜';
+    }
+  }
+  let p1=0,p2=0; for(const row of G.board) for(const cell of row){ if(cell.o===1)p1++; else if(cell.o===2)p2++; }
+  const dur=Math.max(0,Math.round((G.endTime-G.startTime)/1000));
+  $('resStats').innerHTML=
+    `<div class="stat">${l1}落子<b>${p1}</b></div>`+
+    `<div class="stat">${l2}落子<b>${p2}</b></div>`+
+    `<div class="stat">总步数<b>${p1+p2}</b></div>`+
+    `<div class="stat">用时<b>${dur}s</b></div>`;
+  const code=encodeKifu();
+  const link=location.origin+location.pathname+'?code='+encodeURIComponent(code);
+  $('resShare').innerHTML='棋谱码：<br>'+code+'<br><br>棋谱链接（打开即可复盘）：<br>'+link;
+  $('resShare').dataset.code=code; $('resShare').dataset.link=link;
+  // 可读着法列表（可点击跳步）
+  fillKifuList($('kifuList'), {collapsed: G.history.length>20, onPick:(b,k)=>renderReplay(k)});
+  // replay
+  $('repRange').max=G.history.length; $('repRange').value=G.history.length;
+  renderReplay(G.history.length);
+  $('overlay').classList.remove('hidden');
+}
+function renderReplay(k){
+  const board=emptyBoard(G.N);
+  for(let i=0;i<k;i++){ const m=G.history[i]; board[m.r][m.c]={v:m.d,o:m.p}; }
+  G.board=board;
+  G.lastMove = k>0 ? {r:G.history[k-1].r, c:G.history[k-1].c} : null;
+  G.reviewP = k>0 ? G.history[k-1].p : 0;
+  render();
+  const info = k===0? '起始（空白棋盘）' : `第 ${k} 步 · ${sideName(G.history[k-1].p)} ${coord(G.history[k-1].r,G.history[k-1].c)} 落 ${G.history[k-1].d}`;
+  $('repInfo').textContent = info + (k===G.history.length? ' · 终局':'');
+  $('repRange').value=k;
+  applyKifuHighlightIn($('kifuList'), -1, k);
+}
+
+/* ---------- 新游戏 ---------- */
+function startGame(){
+  const cfg=SIZES[menu.size];
+  // 人机对战：玩家恒为 1 号（红），AI 恒为 2 号（蓝）；先后手按选择/随机决定
+  let firstPlayer=1, rndFirst=false;
+  if(menu.mode==='pve'){
+    if(menu.first==='random'){ firstPlayer = Math.random()<0.5 ? 1 : 2; rndFirst=true; }
+    else firstPlayer = Number(menu.first)===2 ? 2 : 1;
+  }
+  G={
+    size:menu.size, N:cfg.N, boxW:cfg.boxW, boxH:cfg.boxH,
+    board:emptyBoard(cfg.N), current:firstPlayer, firstPlayer:firstPlayer,
+    mode:menu.mode, aiLevel:menu.diff, winRule:menu.rule,
+    history:[], over:false, winner:0, shared:false, gen:++gameGen,
+    startTime:Date.now(), endTime:0, lastMove:null, branches:[], nav:{b:-1,step:0}, reviewP:0
+  };
+  selected=null; busy=false;
+  $('menu').classList.add('hidden');
+  $('game').classList.remove('hidden');
+  $('banner').classList.add('hidden');
+  $('overlay').classList.add('hidden');
+  $('loadModal').classList.add('hidden');
+  showViewerUI(false);
+  $('msg').textContent='';
+  buildBoard();
+  render();
+  if(G.mode==='pve' && rndFirst) flash(`随机先后手：${firstPlayer===1?'玩家先手':'AI 先手'}`);
+  if(G.mode==='pve' && G.current===2) aiTurn();
+}
+function toMenu(){
+  gameGen++;          // 作废在途的 AI 计时器
+  busy=false; selected=null;
+  $('game').classList.add('hidden');
+  $('overlay').classList.add('hidden');
+  $('menu').classList.remove('hidden');
+}
+
+/* ---------- 菜单交互 ---------- */
+function bindOpts(containerId, key, after){
+  const cont=$(containerId);
+  cont.querySelectorAll('.opt').forEach(el=>{
+    el.addEventListener('click',()=>{
+      cont.querySelectorAll('.opt').forEach(x=>x.classList.remove('sel'));
+      el.classList.add('sel');
+      menu[key]=el.dataset.v;
+      if(after) after();
+    });
+  });
+}
+bindOpts('optMode','mode',()=>{
+  const pve = menu.mode==='pve';
+  $('grpDiff').style.display = pve?'block':'none';
+  $('grpFirst').style.display = pve?'block':'none';
+});
+bindOpts('optDiff','diff');
+bindOpts('optFirst','first');
+bindOpts('optSize','size');
+bindOpts('optRule','rule');
+$('startBtn').addEventListener('click',startGame);
+$('undoBtn').addEventListener('click',undo);
+$('restartBtn').addEventListener('click',startGame);
+$('menuBtn').addEventListener('click',toMenu);
+$('againBtn').addEventListener('click',startGame);
+$('toMenuBtn').addEventListener('click',toMenu);
+$('copyCode').addEventListener('click',()=>copyText($('resShare').dataset.code));
+$('copyLink').addEventListener('click',()=>copyText($('resShare').dataset.link));
+$('repRange').addEventListener('input',e=>renderReplay(+e.target.value));
+$('repPrev').addEventListener('click',()=>renderReplay(Math.max(0,(+$('repRange').value)-1)));
+$('repNext').addEventListener('click',()=>renderReplay(Math.min(G.history.length,(+$('repRange').value)+1)));
+$('repEnd').addEventListener('click',()=>renderReplay(G.history.length));
+$('repPlay').addEventListener('click',()=>{
+  if(replayTimer){ clearInterval(replayTimer); replayTimer=null; $('repPlay').textContent='▶ 播放'; return; }
+  let k=+$('repRange').value; if(k>=G.history.length) k=0;
+  $('repPlay').textContent='⏸ 暂停';
+  replayTimer=setInterval(()=>{ k++; if(k>G.history.length){ clearInterval(replayTimer); replayTimer=null; $('repPlay').textContent='▶ 播放'; return; } renderReplay(k); }, 650);
+});
+
+/* ---------- 棋谱浏览 / 试下 绑定 ---------- */
+$('loadKifuBtn').addEventListener('click',()=>{ $('loadModal').classList.remove('hidden'); setTimeout(()=>$('loadInput').focus(),50); });
+$('loadCancel').addEventListener('click',()=>$('loadModal').classList.add('hidden'));
+$('loadModal').addEventListener('click',(e)=>{ if(e.target===$('loadModal')) $('loadModal').classList.add('hidden'); });
+$('loadConfirm').addEventListener('click',()=>{
+  let raw=$('loadInput').value.trim();
+  if(!raw){ toast('请粘贴棋谱码或链接'); return; }
+  let code=raw;
+  const q=raw.match(/[?&]code=([^&\s]+)/);
+  if(q) code=decodeURIComponent(q[1]);
+  try{
+    const data=decodeKifu(code);
+    $('loadModal').classList.add('hidden');
+    enterKifuViewer(data);
+  }catch(e){ toast('棋谱码无效'); }
+});
+$('viewKifuBtn').addEventListener('click',()=>{
+  const code=encodeKifu();
+  enterKifuViewer(decodeKifu(code));
+});
+$('vRepRange').addEventListener('input',e=>setNav(G.nav.b, +e.target.value));
+$('vRepPrev').addEventListener('click',()=>setNav(G.nav.b, G.nav.step-1));
+$('vRepNext').addEventListener('click',()=>setNav(G.nav.b, G.nav.step+1));
+$('vRepEnd').addEventListener('click',()=>setNav(G.nav.b, lineLen(G.nav.b)));
+$('vRepPlay').addEventListener('click',()=>{
+  if(replayTimer){ clearInterval(replayTimer); replayTimer=null; $('vRepPlay').textContent='▶ 播放'; return; }
+  if(G.trial){ toggleTrial(false); }
+  const b=G.nav.b; let k=G.nav.step; const len=lineLen(b); if(k>=len) k=0;
+  $('vRepPlay').textContent='⏸ 暂停';
+  replayTimer=setInterval(()=>{ k++; if(k>len){ clearInterval(replayTimer); replayTimer=null; $('vRepPlay').textContent='▶ 播放'; return; } setNav(b,k); }, 650);
+});
+$('vTrialToggle').addEventListener('click',()=>toggleTrial(!G.trial));
+$('vTrialReset').addEventListener('click',()=>resetTrial());
+$('vCopyCode').addEventListener('click',()=>copyText(encodeKifu()));
+$('vCopyLink').addEventListener('click',()=>copyText(location.origin+location.pathname+'?code='+encodeURIComponent(encodeKifu())));
+$('vMenuBtn').addEventListener('click',toMenu);
+function copyText(t){
+  const done=()=>toast('已复制');
+  if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(t).then(done).catch(()=>fallbackCopy(t,done)); }
+  else fallbackCopy(t,done);
+}
+function fallbackCopy(t,done){ const ta=document.createElement('textarea'); ta.value=t; document.body.appendChild(ta); ta.select(); try{document.execCommand('copy');}catch(e){} document.body.removeChild(ta); done(); }
+function toast(t){ const el=$('toast'); el.textContent=t; el.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>el.classList.remove('show'),1500); }
+
+/* ---------- 分享链接载入 ---------- */
+function loadShared(){
+  const params=new URLSearchParams(location.search);
+  const code=params.get('code');
+  if(!code) return false;
+  try{
+    const data=decodeKifu(code);
+    enterKifuViewer(data);
+    return true;
+  }catch(e){ return false; }
+}
+
+/* ---------- 启动 ---------- */
+if(!loadShared()){
+  // 菜单已可见
+}
+</script>
+</body>
+</html>

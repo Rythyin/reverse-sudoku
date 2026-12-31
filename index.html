@@ -375,6 +375,8 @@ let selected = null; // {r,c}
 let busy = false;    // AI 思考中锁输入
 let replayTimer = null;
 let gameGen = 0;     // 对局代号：重开/返回菜单时作废在途的 AI 计时器
+let endTimer = null; // 终局后到弹出结算之间的延时计时器
+const END_DELAY_MS = 3000; // 终局后停留时间：先让玩家看清最后一手，再弹结算
 
 /* ---------- 工具 ---------- */
 function emptyBoard(N){ const b=[]; for(let r=0;r<N;r++){b.push([]); for(let c=0;c<N;c++) b[r].push({v:0,o:0});} return b; }
@@ -527,6 +529,11 @@ const AI_LEVELS = {
   hard:   { maxDepth: 10, time: 520,  noise: 0,    exact: 9  },  // 困难：迭代加深 + 残局精确
   master: { maxDepth: 22, time: 1400, noise: 0,    exact: 14 }   // 大师：长考 + 深残局精确
 };
+const AI_TIER_KEYS = ['easy','medium','hard','master'];          // 档位序号 ↔ 键（棋谱码用序号）
+const AI_TIER_NAMES = ['简单','中等','困难','大师'];             // 档位序号 ↔ 中文名
+const AI_NAMES = { easy:'简单', medium:'中等', hard:'困难', master:'大师' };
+function aiLevelName(level){ return AI_NAMES[level] || AI_NAMES.medium; }
+function aiLabel(level){ return 'AI（'+aiLevelName(level)+'）'; }   // 带难度的 AI 称呼，如「AI（大师）」
 const AI = {
   N:0, bw:0, bh:0, nb:0, reward:false,
   z1:null, z2:null, h1:0, h2:0,
@@ -811,8 +818,29 @@ function aiTurn(){
 /* ---------- 回合后处理 ---------- */
 function afterMove(){
   render();
-  if(G.over){ showResult(); return; }
+  if(G.over){ scheduleResult(); return; }
   if(G.mode==='pve' && G.current===2 && !busy){ aiTurn(); }
+}
+function endDelay(){
+  return (typeof window.__END_DELAY_MS==='number') ? window.__END_DELAY_MS : END_DELAY_MS;
+}
+function clearEndDelay(){ if(endTimer){ clearTimeout(endTimer); endTimer=null; } }
+function endToastText(){
+  if(G.mode==='pve') return G.winner===1 ? '🎉 玩家获胜！' : aiLabel(G.aiLevel)+' 获胜';
+  return sideName(G.winner)+' 获胜';
+}
+/* 终局：先亮出最后一手并弹 toast，停留约 3 秒后再进入结算弹窗 */
+function scheduleResult(){
+  clearEndDelay();
+  const delay=endDelay();
+  if(delay<=0){ showResult(); return; }
+  const gen=G.gen;
+  toast('对局结束 · '+endToastText(), delay-200);
+  endTimer=setTimeout(()=>{
+    endTimer=null;
+    if(!G || G.gen!==gen || !G.over) return;
+    showResult();
+  }, delay);
 }
 
 /* ---------- 渲染 ---------- */
@@ -907,8 +935,7 @@ function sideName(p){
   return p===1 ? '玩家' : 'AI';
 }
 function renderStatus(){
-  const aiName = 'AI（'+({easy:'简单',medium:'中等',hard:'困难',master:'大师'}[G.aiLevel]||'中等')+'）';
-  const name = (G.mode==='pve' && G.current===2) ? aiName : sideName(G.current);
+  const name = (G.mode==='pve' && G.current===2) ? aiLabel(G.aiLevel) : sideName(G.current);
   $('turnDot').style.background='var(--warn)';
   $('turnName').textContent=name;
   $('turnName').style.color='var(--ink)';
@@ -1002,6 +1029,7 @@ function undo(){
   if(!G.history.length){ flash('没有可撤销的步骤'); return; }
   // 人机对战：玩家还没落子时，退掉 AI 的首手没有意义
   if(G.mode==='pve' && !G.history.some(m=>m.p===1)){ flash('还没有落子，无法悔棋'); return; }
+  clearEndDelay();    // 终局停留期间悔棋：取消即将弹出的结算
   const popOne=()=>{ const m=G.history.pop(); if(!m) return; G.board[m.r][m.c]={v:0,o:0}; G.current=m.p; G.over=false; G.winner=0; };
   popOne();
   // 人机对战：一路退回到玩家的回合（玩家恒为 1 号）
@@ -1013,22 +1041,31 @@ function undo(){
   if(G.mode==='pve' && G.current===2 && !busy) aiTurn();
 }
 
-/* ---------- 棋谱码（紧凑明文，无加密；与旧版不兼容） ----------
- * 结构： <头>.<主线>.<分支1>.<分支2>...
- *   头    : '2'版本 | 尺寸 | 规则+模式(1位36进制: +2奖励 / +1人机)
- *           | 先手(1=玩家先手, 2=AI先手) | 胜方 | AI档 | 用时(36进制,变长)
- *   着法  : 每手 2 位 36 进制 = 格序*N + (数字-1)，格序 = 行*N+列（着法方由规则回推，不存）
- *   分支  : 2 位 36 进制 base（自主线第几步分出）+ 若干着法
- *   例    : "2941001.0a1b2c..."
- *   版本 2 起先手独立成字段，与 1 版棋谱码不兼容（v1.3 起主动放弃兼容） */
+/* ---------- 棋谱码 v3（紧凑明文，无加密；不兼容 v1 / v2 旧码） ----------
+ * 结构： <头>.<主线>[.<分支>...]
+ *   头（4 位定长）:
+ *     [0] 版本  '3'
+ *     [1] 尺寸  '4' / '6' / '9'
+ *     [2] 标记  1 位 36 进制位掩码：1=人机对战 · 2=奖励回合 · 4=AI 先手（仅人机有效）
+ *               （人机里玩家恒为 1 号，所以先手只需 1 个 bit；人人恒由玩家1先手）
+ *     [3] 结果  1 位 36 进制 = 胜方*4 + AI 档序号（0简单 1中等 2困难 3大师；非人机档位恒 0）
+ *               例：'4'=玩家1胜(人人) · '8'=玩家2胜(人人) · 'b'=大师AI胜 · '5'=玩家胜中等AI
+ *   着法：每手 2 位 36 进制 = (行*N+列)*N + (数字-1)；落子方由先手+规则回推，不存储
+ *   分支：2 位 36 进制 base（主线分出步）+ 若干着法
+ *   例：  "349b.0a1b2c" → v3 · 4×4 · 人机 · AI 先手 · 大师 AI 胜
+ * 用时不再入码（结算页直接按 G 计算）；整串只允许 0-9a-z 与 '.' */
+const KIFU_VER='3';
 function toB36(n,width){ n=Math.max(0,n|0); let s=n.toString(36); while(s.length<width) s='0'+s; return s; }
 function fromB36(s){ return parseInt(s,36)||0; }
 function moveToken(r,c,d,N){ return toB36((r*N+c)*N+(d-1), 2); }
+function isB36(s){ return /^[0-9a-z]+$/.test(s); }
 function parseTokens(str, N, boxW, boxH, rule, board, cur){
+  if(str.length%2 || (str && !isB36(str))) throw new Error('bad moves');
   const moves=[];
-  for(let i=0;i+1<str.length;i+=2){
+  for(let i=0;i<str.length;i+=2){
     const v=fromB36(str.substr(i,2));
     const d=(v%N)+1, cell=Math.floor(v/N), r=Math.floor(cell/N), c=cell%N;
+    if(r>=N || c>=N || d>N) throw new Error('bad move');
     board[r][c]={v:d,o:cur};
     moves.push({r,c,d,p:cur});
     const completed=unitCompletedOn(board,N,boxW,boxH,r,c);
@@ -1037,12 +1074,11 @@ function parseTokens(str, N, boxW, boxH, rule, board, cur){
   return {moves, cur, board};
 }
 function encodeKifu(){
-  const N=G.N;
-  const flags=(G.winRule==='reward'?2:0)+(G.mode==='pve'?1:0);
-  const ai=G.mode==='pve' ? ({easy:'0',medium:'1',hard:'2',master:'3'}[G.aiLevel]||'1') : '0';
-  const sec=Math.max(0, Math.round((G.endTime-G.startTime)/1000));
-  const first=(G.firstPlayer===2)?'2':'1';
-  const header='2'+G.size+toB36(flags,1)+first+String(G.winner)+ai+toB36(sec,1);
+  const N=G.N, pve=G.mode==='pve';
+  const flags=(pve?1:0)+(G.winRule==='reward'?2:0)+((pve && G.firstPlayer===2)?4:0);
+  const aiIdx=pve ? Math.max(0, AI_TIER_KEYS.indexOf(G.aiLevel)) : 0;
+  const outcome=(G.winner|0)*4+aiIdx;
+  const header=KIFU_VER+G.size+toB36(flags,1)+toB36(outcome,1);
   const moves=(G.history||[]).map(m=>moveToken(m.r,m.c,m.d,N)).join('');
   let code=header+'.'+moves;
   if(G.branches && G.branches.length){
@@ -1051,25 +1087,29 @@ function encodeKifu(){
   return code;
 }
 function decodeKifu(code){
-  const parts=String(code).trim().split('.');
+  const raw=String(code||'').trim().toLowerCase();
+  if(raw[0]!==KIFU_VER) throw new Error('unsupported kifu');   // 只认 v3
+  const parts=raw.split('.');
   const head=parts[0]||'';
-  if(head[0]!=='2') throw new Error('unsupported kifu');   // 版本 2（先手独立字段）
-  const cfg=SIZES[head[1]];
+  if(head.length!==4 || !isB36(head)) throw new Error('bad header');
+  const cfg=SIZES[Number(head[1])];
   if(!cfg) throw new Error('bad size');
   const {N,boxW,boxH}=cfg;
-  const flags=fromB36(head[2]||'0');
-  const rule=(flags&2)?'reward':'standard', pve=!!(flags&1);
-  const firstP=(head[3]==='2')?2:1;                        // 先手：1=玩家 / 2=AI
-  const winner=parseInt(head[4]||'0',10)||0;
-  const ai=pve ? ({'0':'easy','1':'medium','2':'hard','3':'master'}[head[5]]||'medium') : 'medium';
-  const t=fromB36(head.slice(6)||'0');
+  const flags=fromB36(head[2]);
+  if(flags>7) throw new Error('bad flags');
+  const pve=!!(flags&1), rule=(flags&2)?'reward':'standard';
+  const firstP=(pve && (flags&4))?2:1;                       // 只有人机才有「AI 先手」
+  const outcome=fromB36(head[3]);
+  const winner=Math.floor(outcome/4), aiIdx=outcome%4;
+  if(winner>2) throw new Error('bad winner');
+  const ai = pve ? AI_TIER_KEYS[aiIdx] : 'medium';
   const mainStr=parts[1]||'';
   const main=parseTokens(mainStr, N, boxW, boxH, rule, emptyBoard(N), firstP);
-  const data={ s:Number(head[1]), w:rule==='reward'?1:0, m:pve?1:0, f:firstP, a:ai, h:main.moves, r:winner, t:t };
+  const data={ s:Number(head[1]), w:rule==='reward'?1:0, m:pve?1:0, f:firstP, a:ai, h:main.moves, r:winner };
   const brs=[];
   for(let i=2;i<parts.length;i++){
     const sec=parts[i]||'';
-    if(sec.length<2) continue;
+    if(sec.length<2 || !isB36(sec)) throw new Error('bad branch');
     const base=fromB36(sec.substr(0,2));
     const pre=parseTokens(mainStr.substr(0, Math.min(base,main.moves.length)*2), N, boxW, boxH, rule, emptyBoard(N), firstP);
     const br=parseTokens(sec.substr(2), N, boxW, boxH, rule, pre.board, pre.cur);
@@ -1087,7 +1127,7 @@ function buildFromHistory(data){
 
 /* ---------- 棋谱浏览 / 试下 ---------- */
 function kifuDataFromG(){
-  return {s:G.size, w:G.winRule==='reward'?1:0, m:G.mode==='pve'?1:0, f:G.firstPlayer||1, a:G.aiLevel, h:G.history, r:G.winner, t:Math.round((G.endTime-G.startTime)/1000)};
+  return {s:G.size, w:G.winRule==='reward'?1:0, m:G.mode==='pve'?1:0, f:G.firstPlayer||1, a:G.aiLevel, h:G.history, r:G.winner};
 }
 /* ---- 棋谱列表：主线 + 分支，可点击跳转、可收起 ---- */
 function branchBlock(bi){
@@ -1272,6 +1312,7 @@ function showViewerUI(on){
   }
 }
 function enterKifuViewer(data){
+  clearEndDelay();
   const cfg=SIZES[data.s];
   const branches=(data.br||[]).map(x=>({base:x.b, moves:x.m||[]}));
   G={
@@ -1286,10 +1327,11 @@ function enterKifuViewer(data){
   $('menu').classList.add('hidden');
   $('overlay').classList.add('hidden');
   $('game').classList.remove('hidden');
-  const l1=sideName(1), l2=sideName(2);
+  const l1=sideName(1), l2=(G.mode==='pve') ? aiLabel(G.aiLevel) : sideName(2);
   const wname = G.winner===1?l1:(G.winner===2?l2:'平局');
+  const modeTxt = G.mode==='pve' ? `人机对战 · AI 难度：${aiLevelName(G.aiLevel)}` : '双人对战';
   const b=$('banner'); b.classList.remove('hidden');
-  b.textContent=`浏览棋谱 · ${wname} 获胜 · 点棋谱任一步可跳转，点「试下」可生成分支演练`;
+  b.textContent=`浏览棋谱 · ${modeTxt} · ${wname} 获胜 · 点棋谱任一步可跳转，点「试下」可生成分支演练`;
   showViewerUI(true);
   buildBoard();
   $('vRepRange').max=G.history.length;
@@ -1299,9 +1341,10 @@ function enterKifuViewer(data){
 
 /* ---------- 结果 ---------- */
 function showResult(){
+  clearEndDelay();
   const title=$('resTitle'), win=$('resWin');
   const l1 = sideName(1);
-  const l2 = sideName(2);
+  const l2 = G.mode==='pve' ? aiLabel(G.aiLevel) : sideName(2);   // 复盘中体现 AI 难度
   if(G.shared){
     title.textContent='分享的对局';
     const wname = G.winner===1 ? l1 : l2;
@@ -1309,7 +1352,7 @@ function showResult(){
   } else {
     title.textContent='对局结束';
     if(G.mode==='pve'){
-      win.textContent = G.winner===1 ? '🎉 玩家获胜！' : 'AI 获胜';
+      win.textContent = G.winner===1 ? '🎉 玩家获胜！' : aiLabel(G.aiLevel)+' 获胜';
     } else {
       win.textContent = sideName(G.winner)+' 获胜';
     }
@@ -1347,6 +1390,7 @@ function renderReplay(k){
 
 /* ---------- 新游戏 ---------- */
 function startGame(){
+  clearEndDelay();
   const cfg=SIZES[menu.size];
   // 人机对战：玩家恒为 1 号（红），AI 恒为 2 号（蓝）；先后手按选择/随机决定
   let firstPlayer=1, rndFirst=false;
@@ -1376,6 +1420,7 @@ function startGame(){
 }
 function toMenu(){
   gameGen++;          // 作废在途的 AI 计时器
+  clearEndDelay();    // 作废终局到结算的延迟
   busy=false; selected=null;
   $('game').classList.add('hidden');
   $('overlay').classList.add('hidden');
@@ -1464,7 +1509,7 @@ function copyText(t){
   else fallbackCopy(t,done);
 }
 function fallbackCopy(t,done){ const ta=document.createElement('textarea'); ta.value=t; document.body.appendChild(ta); ta.select(); try{document.execCommand('copy');}catch(e){} document.body.removeChild(ta); done(); }
-function toast(t){ const el=$('toast'); el.textContent=t; el.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>el.classList.remove('show'),1500); }
+function toast(t, ms){ const el=$('toast'); el.textContent=t; el.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>el.classList.remove('show'), ms||1500); }
 
 /* ---------- 新手教程 ----------
  * 6 步引导：目标 → 落子 → 冲突提示 → 死格 → 奖励回合 → 悔棋/分享。

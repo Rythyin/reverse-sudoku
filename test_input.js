@@ -6,10 +6,13 @@ const errors = [];
 const vc = new VirtualConsole();
 vc.on('jsdomError', e => errors.push('jsdomError: ' + (e.detail && e.detail.stack || e.message)));
 
-function makeDom(url){
+function makeDom(url, opts){
+  opts = opts || {};
   return new JSDOM(html, {
     runScripts: 'dangerously', url, virtualConsole: vc,
     beforeParse(w){
+      // 终局到结算默认停留 3 秒；同步用例里置 0 以便立即断言，延迟行为见 Phase 16
+      w.__END_DELAY_MS = opts.endDelay != null ? opts.endDelay : 0;
       w.localStorage=(()=>{let s={};return{getItem:k=>(k in s?s[k]:null),setItem:(k,v)=>{s[k]=String(v);},removeItem:k=>{delete s[k];}};})();
       try{ Object.defineProperty(w.navigator,'clipboard',{value:{writeText:t=>{w.__copied=t; return Promise.resolve();}}, configurable:true}); }catch(e){}
       w.addEventListener('error', e=>errors.push('window error: '+(e.error&&e.error.stack||e.message)));
@@ -483,6 +486,28 @@ const ok15 = tutLineV===1 && tutLineH===1 && /^calc\(50% - 1\.5px\)$/.test(tutLi
   && kBackSel===1 && kBackPlaced==='1' && kBackNextOk;
 console.log(ok15 ? 'PASS: 新手教程宫线浮层+仅数字键输入+返回上一步可重做 OK' : 'FAIL: 教程宫线/键盘/返回上一步异常');
 
+// ===== Phase 16: 终局先停留约 3 秒并弹 toast，再弹结算 =====
+let ok16 = false;
+const d16 = makeDom('http://localhost/', {endDelay: 3000});
+const D16 = d16.window.document;
+click([...D16.querySelectorAll('#optSize .opt')].find(o=>o.dataset.v==='4'));
+click(D16.getElementById('startBtn'));
+let stuck16 = 0;
+for(let i=0;i<60 && stuck16<2;i++){
+  const before = digitCount(D16);
+  const t = firstEmptyPlayable(D16);
+  if(!t){ stuck16++; continue; }
+  click(t);
+  const dg = firstLegalDigit(D16);
+  if(dg) click(dg);
+  if(digitCount(D16)===before) stuck16++; else stuck16=0;
+}
+const overNow = digitCount(D16);
+const hiddenAtEnd = D16.getElementById('overlay').classList.contains('hidden');
+const toastEl16 = D16.getElementById('toast');
+const toastShown = toastEl16.classList.contains('show');
+const toastText = toastEl16.textContent;
+
 (async ()=>{
   await sleep(900);
   const stat = M.getElementById('statTxt').textContent;
@@ -502,10 +527,56 @@ console.log(ok15 ? 'PASS: 新手教程宫线浮层+仅数字键输入+返回上�
   const ok12e = digitCount(R)<=1;
   console.log('随机先后手 → 开局正常:', ok12e, '| 盘面数字格:', digitCount(R));
 
+  console.log('\n--- Phase 16: 终局延迟结算 + toast ---');
+  console.log('终局数字格:', overNow, '| 立即弹结算:', hiddenAtEnd===false, '(应false) | toast:', toastShown, JSON.stringify(toastText));
+  await sleep(900);
+  const hiddenAt1s = D16.getElementById('overlay').classList.contains('hidden');
+  await sleep(2500);
+  const shownAt3s = !D16.getElementById('overlay').classList.contains('hidden');
+  const kifu16 = D16.getElementById('kifuList').querySelectorAll('.kf').length;
+  console.log('1秒时仍停留:', hiddenAt1s, '(应true) | 约3秒后弹结算:', shownAt3s, '| 棋谱手数:', kifu16);
+  ok16 = hiddenAtEnd && toastShown && /获胜/.test(toastText) && hiddenAt1s && shownAt3s && kifu16===overNow;
+  console.log(ok16 ? 'PASS: 终局延迟结算+toast OK' : 'FAIL: 终局延迟结算异常');
+
+  // ===== Phase 17: AI 获胜文案带难度 + 棋谱码 v3 携带 AI 档位 =====
+  console.log('\n--- Phase 17: AI 难度文案 + 棋谱码 v3 ---');
+  const dp = makeDom('http://localhost/');
+  const P = dp.window.document;
+  click([...P.querySelectorAll('#optMode .opt')].find(o=>o.dataset.v==='pve'));
+  click([...P.querySelectorAll('#optDiff .opt')].find(o=>o.dataset.v==='master'));
+  click([...P.querySelectorAll('#optSize .opt')].find(o=>o.dataset.v==='4'));
+  click(P.getElementById('startBtn'));
+  // 直接置终局状态，验证 AI 获胜文案与棋谱码（AI 档位=大师、玩家先手）
+  dp.window.eval('G.winner=2; G.over=true; showResult();');
+  const aiWinTxt = P.getElementById('resWin').textContent;
+  const aiToastTxt = dp.window.eval('endToastText()');
+  const codeAi = dp.window.eval('encodeKifu()');
+  const headOk = /^34[0-9a-z][0-9a-z]\.$/.test(codeAi.split('.')[0]+'.') && codeAi.split('.')[0].length===4;
+  let oldRejected = false;
+  try{ dp.window.eval("decodeKifu('2401200.0a1b')"); }catch(e){ oldRejected = true; }
+  // AI 先手 + 奖励回合 的标记位往返
+  const codeAiFirst = dp.window.eval("G.firstPlayer=2; G.winRule='reward'; encodeKifu()");
+  const headAiFirst = codeAiFirst.split('.')[0];
+  const decAiFirst = dp.window.eval(`JSON.stringify(decodeKifu('${codeAiFirst}'))`);
+  const aiFirstOk = (headAiFirst[2]==='7') && /"f":2/.test(decAiFirst) && /"w":1/.test(decAiFirst) && /"a":"master"/.test(decAiFirst);
+  dp.window.eval("G.firstPlayer=1; G.winRule='standard';");
+  console.log('AI获胜文案:', JSON.stringify(aiWinTxt), '| toast:', JSON.stringify(aiToastTxt), '| 棋谱头:', codeAi.split('.')[0], '| v3定长头:', headOk, '| 拒绝v2旧码:', oldRejected, '| 人机+奖励+AI先手头:', headAiFirst, '往返:', aiFirstOk);
+  const dp2 = makeDom('http://localhost/?code=' + encodeURIComponent(codeAi));
+  const P2 = dp2.window.document;
+  const bannerAi = P2.getElementById('banner').textContent;
+  const aiState = dp2.window.eval('JSON.stringify({a:G.aiLevel,m:G.mode,f:G.firstPlayer,r:G.winner,w:G.winRule})');
+  console.log('分享载入 banner:', JSON.stringify(bannerAi));
+  console.log('载入状态:', aiState);
+  const ok17 = /AI（大师）\s*获胜/.test(aiWinTxt) && /AI（大师）\s*获胜/.test(aiToastTxt)
+    && headOk && oldRejected && aiFirstOk
+    && /AI 难度：大师/.test(bannerAi) && /AI（大师）\s*获胜/.test(bannerAi)
+    && /"a":"master"/.test(aiState) && /"m":"pve"/.test(aiState) && /"f":1/.test(aiState) && /"r":2/.test(aiState);
+  console.log(ok17 ? 'PASS: AI 难度文案 + 棋谱码 v3 OK' : 'FAIL: AI 难度/棋谱码 v3 异常');
+
   const ok12 = ok12a && ok12b && ok12c && ok12d && ok12e;
   console.log(ok12 ? 'PASS: 先后手 / 冲突定位 / 死格 OK' : 'FAIL: 新功能异常');
 
-  const allOk = allOk1to11 && ok12 && ok13 && ok13b && ok14 && ok15;
+  const allOk = allOk1to11 && ok12 && ok13 && ok13b && ok14 && ok15 && ok16 && ok17;
   console.log('\n==== ' + (allOk ? 'ALL PASS' : 'SOME FAIL') + ' ====');
 
   if(errors.length){ console.log('\nRUNTIME ERRORS:\n'+errors.join('\n---')); process.exit(2); }

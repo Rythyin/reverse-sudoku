@@ -421,21 +421,67 @@ const tutNextEnabled3 = !tutNext.disabled;
 click(tutNext);                                             // 第 5 步（静态）
 click(tutNext);                                             // 第 6 步（静态）
 const tutLastLabel = tutNext.textContent;
-click(tutNext);                                             // 开始游戏
+click(tutNext);                                             // 结束教程
 const tutClosed = T.getElementById('tutModal').classList.contains('hidden');
-const tutGameVisible = !T.getElementById('game').classList.contains('hidden');
+const tutMenuVisible = !T.getElementById('menu').classList.contains('hidden');
+const tutGameHidden = T.getElementById('game').classList.contains('hidden');
+const tutCloseBtnHidden = T.getElementById('tutClose').style.display === 'none';
 console.log('打开:', tutOpen, '| 步数:', tutDots, '(应=6) | 首步标题:', JSON.stringify(tutTitle0), '| 首步无实操面板:', tutPanelHidden0);
 console.log('落子步骤: 实操前下一步禁用:', tutNextDisabled1, '| 落子后格:', tutPlaced1, '| 下一步可用:', tutNextEnabled1);
 console.log('冲突步骤: 提示:', JSON.stringify(tutConflictMsg), '| 冲突格:', tutConflictMarks, '| 虚线目标:', tutSelfMarks, '| 未落子:', tutStillEmpty2, '| 下一步禁用:', tutNextDisabled2);
 console.log('死格步骤: ×标记:', tutDeadRendered, '| 提示:', JSON.stringify(tutDeadMsg), '| 被选中:', tutDeadSelected, '| 下一步可用:', tutNextEnabled3);
-console.log('末步按钮:', JSON.stringify(tutLastLabel), '| 弹窗关闭:', tutClosed, '| 进入对局:', tutGameVisible);
+console.log('末步按钮:', JSON.stringify(tutLastLabel), '| 跳过按钮隐藏:', tutCloseBtnHidden, '| 弹窗关闭:', tutClosed, '| 回到菜单:', tutMenuVisible, '| 未开局:', tutGameHidden);
 const ok14 = tutOpen && tutDots===6 && /目标/.test(tutTitle0) && tutPanelHidden0
   && tutNextDisabled1 && tutPlaced1==='1' && tutNextEnabled1
   && tutConflictMarks>=1 && tutSelfMarks===1 && /重复/.test(tutConflictMsg) && tutStillEmpty2 && tutNextDisabled2
   && tutPlaced2==='2' && tutNextEnabled2
   && tutDeadRendered && /死格/.test(tutDeadMsg) && tutDeadSelected===false && tutNextEnabled3
-  && /开始游戏/.test(tutLastLabel) && tutClosed && tutGameVisible;
-console.log(ok14 ? 'PASS: 新手教程(6步/落子/冲突/死格/开始游戏) OK' : 'FAIL: 新手教程异常');
+  && /结束教程/.test(tutLastLabel) && tutCloseBtnHidden && tutClosed && tutMenuVisible && tutGameHidden;
+console.log(ok14 ? 'PASS: 新手教程(6步/落子/冲突/死格/结束教程) OK' : 'FAIL: 新手教程异常');
+
+// ===== Phase 15: 新手教程 宫线浮层 + 键盘操作 =====
+console.log('\n--- Phase 15: 新手教程宫线与键盘 ---');
+const dk = makeDom('http://localhost/'); const K = dk.window.document;
+click(K.getElementById('tutBtn'));
+const tutLineV = K.querySelectorAll('#tutBoxLines i.v').length;
+const tutLineH = K.querySelectorAll('#tutBoxLines i.h').length;
+const tutLineLeft = (K.querySelector('#tutBoxLines i.v')||{style:{}}).style.left;
+const tutBoxOverlay = K.getElementById('tutBoxLines').parentElement.id === 'tutBoardWrap'
+  && !K.getElementById('tutBoard').contains(K.getElementById('tutBoxLines'));
+click(K.getElementById('tutNext'));                       // 第 2 步：实操落子
+const keyEv = k => K.dispatchEvent(new dk.window.KeyboardEvent('keydown',{key:k,bubbles:true}));
+keyEv('ArrowRight');                                       // 方向键：不选中、不移动
+const kSelNone = K.querySelectorAll('#tutBoard .cell.sel').length;
+const kCells = [...K.getElementById('tutBoard').children];
+click(kCells[0]);                                          // 鼠标选中 A1
+const kSelClick = K.querySelectorAll('#tutBoard .cell.sel').length;
+keyEv('ArrowRight');                                       // 方向键不移动选中格
+const kSelAfterArrow = K.querySelectorAll('#tutBoard .cell.sel').length;
+const kSelStayA1 = kCells[0].classList.contains('sel');
+keyEv('Backspace');                                        // Backspace 不清除选中
+const kSelAfterBack = K.querySelectorAll('#tutBoard .cell.sel').length;
+keyEv('2');                                                // 键盘输入数字落子 A1 = 2
+const kPlaced = kCells[0].textContent.trim();
+const kNextOk = !K.getElementById('tutNext').disabled;
+click(K.getElementById('tutNext'));                       // 进入第 3 步（冲突实操）
+const step3Title = K.getElementById('tutTitle').textContent;
+click(K.getElementById('tutPrev'));                       // 返回第 2 步：局面重置且可重新操作
+const backTitle = K.getElementById('tutTitle').textContent;
+const kBackCells = [...K.getElementById('tutBoard').children];
+const kBackNextDisabled = K.getElementById('tutNext').disabled;
+click(kBackCells[0]);
+const kBackSel = K.querySelectorAll('#tutBoard .cell.sel').length;
+click(K.getElementById('tutPad').children[0]);            // 重新落子 A1 = 1
+const kBackPlaced = kBackCells[0].textContent.trim();
+const kBackNextOk = !K.getElementById('tutNext').disabled;
+console.log('教程宫线 竖:', tutLineV, '(应1) 横:', tutLineH, '(应1) | left=', tutLineLeft, '| 浮层独立:', tutBoxOverlay);
+console.log('键盘: 未选中时方向键选中数:', kSelNone, '(应0) | 点击选中:', kSelClick, '(应1) | 方向键后仍在A1:', kSelStayA1, '| Backspace后选中数:', kSelAfterBack, '(应1) | 键盘落子:', kPlaced, '| 下一步可用:', kNextOk);
+console.log('返回上一步: 第3步标题:', JSON.stringify(step3Title), '| 返回后标题:', JSON.stringify(backTitle), '| 返回后下一步禁用:', kBackNextDisabled, '| 重新选中:', kBackSel, '(应1) | 重新落子:', kBackPlaced, '| 完成可用:', kBackNextOk);
+const ok15 = tutLineV===1 && tutLineH===1 && /^calc\(50% - 1\.5px\)$/.test(tutLineLeft) && tutBoxOverlay
+  && kSelNone===0 && kSelClick===1 && kSelStayA1 && kSelAfterArrow===1 && kSelAfterBack===1 && kPlaced==='2' && kNextOk
+  && /冲突/.test(step3Title) && /动手/.test(backTitle) && kBackNextDisabled
+  && kBackSel===1 && kBackPlaced==='1' && kBackNextOk;
+console.log(ok15 ? 'PASS: 新手教程宫线浮层+仅数字键输入+返回上一步可重做 OK' : 'FAIL: 教程宫线/键盘/返回上一步异常');
 
 (async ()=>{
   await sleep(900);
@@ -459,7 +505,7 @@ console.log(ok14 ? 'PASS: 新手教程(6步/落子/冲突/死格/开始游戏) O
   const ok12 = ok12a && ok12b && ok12c && ok12d && ok12e;
   console.log(ok12 ? 'PASS: 先后手 / 冲突定位 / 死格 OK' : 'FAIL: 新功能异常');
 
-  const allOk = allOk1to11 && ok12 && ok13 && ok13b && ok14;
+  const allOk = allOk1to11 && ok12 && ok13 && ok13b && ok14 && ok15;
   console.log('\n==== ' + (allOk ? 'ALL PASS' : 'SOME FAIL') + ' ====');
 
   if(errors.length){ console.log('\nRUNTIME ERRORS:\n'+errors.join('\n---')); process.exit(2); }

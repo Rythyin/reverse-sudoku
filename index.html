@@ -155,7 +155,12 @@
   #tutBody li{margin:5px 0; line-height:1.65;}
   #tutHint{margin-top:10px; font-size:12.5px; line-height:1.6; color:var(--warn);}
   #tutPanel{margin-top:12px; border-top:1px solid var(--line); padding-top:12px;}
-  #tutBoard{display:grid; grid-template-columns:repeat(4,1fr); gap:1px; background:var(--line); border:3px solid var(--line-strong); border-radius:10px; overflow:hidden; width:min(100%,240px); margin:0 auto 10px;}
+  #tutBoardWrap{position:relative; width:min(100%,240px); margin:0 auto 10px; --bw:3px;}
+  #tutBoard{display:grid; grid-template-columns:repeat(4,1fr); gap:1px; background:var(--line); border:var(--bw) solid var(--line-strong); border-radius:10px; overflow:hidden; width:100%;}
+  #tutBoxLines{position:absolute; inset:var(--bw); border-radius:8px; overflow:hidden; pointer-events:none; z-index:3;}
+  #tutBoxLines i{position:absolute; background:var(--line-strong); display:block;}
+  #tutBoxLines i.v{top:0; bottom:0; width:3px;}
+  #tutBoxLines i.h{left:0; right:0; height:3px;}
   #tutBoard .cell{aspect-ratio:1/1; font-size:26px;}
   #tutBoard .cell.tut-target{box-shadow:inset 0 0 0 2px var(--warn);}
   #tutPad{display:grid; grid-template-columns:repeat(4,1fr); gap:6px; width:min(100%,240px); margin:0 auto;}
@@ -338,7 +343,10 @@
     <div id="tutBody"></div>
     <div id="tutHint"></div>
     <div id="tutPanel" class="hidden">
-      <div id="tutBoard"></div>
+      <div id="tutBoardWrap">
+        <div id="tutBoard"></div>
+        <div id="tutBoxLines" aria-hidden="true"></div>
+      </div>
       <div id="tutPad"></div>
       <div id="tutMsg"></div>
     </div>
@@ -831,9 +839,8 @@ function buildBoard(){
  * 位置推导：列宽 cw=(W-(N-1)g)/N（g=1px 细缝），第 j 条边界的中心 = j*cw+(j-0.5)g
  *          3px 线的左边缘 = 中心-1.5px  =>  left = (j/N)*100% + (j/N - 2)px
  */
-function buildBoxLines(){
-  const {N,boxW,boxH}=G;
-  const box=$('boxLines'); if(!box) return;
+function buildBoxLinesFor(box, N, boxW, boxH){
+  if(!box) return;
   box.innerHTML='';
   const at=v=>`calc(${(v*100).toFixed(4)}% ${v-2<0?'-':'+'} ${Math.abs(v-2).toFixed(4)}px)`;
   for(let j=1;j<N;j++){
@@ -850,6 +857,10 @@ function buildBoxLines(){
     i.style.top=at(j/N);
     box.appendChild(i);
   }
+}
+function buildBoxLines(){
+  const {N,boxW,boxH}=G;
+  buildBoxLinesFor($('boxLines'), N, boxW, boxH);
 }
 function cellEl(r,c){ return $('board').children[r*G.N+c]; }
 function lastMoveClass(){
@@ -965,6 +976,7 @@ function stepSelectable(r,c,dr,dc){
   return null;
 }
 document.addEventListener('keydown',(e)=>{
+  if(TUT.open){ tutKeyDown(e); return; }
   if(!G || $('game').classList.contains('hidden')) return;
   if(G.shared && !(G.viewer && G.trial)) return; // 只读浏览不接受键盘
   if(!G.shared){
@@ -1475,7 +1487,7 @@ const TUT_STEPS = [
   {
     t:'动手试试：落第一子',
     h:`<b>① 点一下高亮的格子 A1</b>，<b>② 再点下方数字键</b>，数字就落进去了。`,
-    tip:'键盘上直接按 1–4 也能落子；方向键移动选中格（自动跳过死格），Backspace / Esc 取消选中。',
+    tip:'键盘上直接按 1–4 也能落子（教程里只保留数字键，方向键等其他按键不会移动选中格）。',
     setup(){ TUT.target={r:0,c:0}; TUT.goal='place'; TUT.startMsg='点亮起的格子 A1，再点下方数字 1'; }
   },
   {
@@ -1488,7 +1500,7 @@ const TUT_STEPS = [
   {
     t:'死格：标着 × 的格子填不了',
     h:`如果某个空格在行、列、宫的限制下 <b>1–4 全都填不了</b>，它就是<b>死格</b>：淡红底 + × 标记。<br>
-       死格<b>不能选中</b>，点击只会给出提示，方向键也会跳过它。点一下高亮的 <b>A1</b> 试试。`,
+       死格<b>不能选中</b>，点击只会给出提示。点一下高亮的 <b>A1</b> 试试。`,
     tip:'死格不算"还能落子"的格子，它会提前决定终局在哪一步到来。',
     setup(){ tutPut(0,1,1,1); tutPut(0,2,2,1); tutPut(1,0,3,2); tutPut(2,0,4,2); TUT.target={r:0,c:0}; TUT.goal='dead'; TUT.startMsg='点一下 × 标出的死格 A1 看看会发生什么'; }
   },
@@ -1506,6 +1518,7 @@ const TUT_STEPS = [
         <li><b>棋谱码 / 棋谱链接</b>：结算后复制，任何人打开链接即可在棋盘上逐步复盘。</li>
         <li><b>试下</b>：复盘时开启，可自由落子并生成分支，演练"如果当时这样走"。</li>
         <li><b>AI 四档难度</b>：简单 / 中等 / 困难 / 大师，还可选「我先手 / AI 先手 / 随机」。</li>
+        <li><b>键盘（正式对局）</b>：1–9 落子，方向键移动选中格（自动跳过死格），Backspace / Esc 取消选中。</li>
       </ul>`,
     tip:'准备好了就开始吧——先用 4×4 熟悉规则，再挑战 6×6 / 9×9。'
   }
@@ -1575,12 +1588,14 @@ function tutRender(){
   });
   const interactive=!!s.setup;
   $('tutPanel').classList.toggle('hidden', !interactive);
+  buildBoxLinesFor($('tutBoxLines'), TUT_CFG.N, TUT_CFG.boxW, TUT_CFG.boxH);
   if(interactive) tutRenderBoard();
   const last = TUT.step===TUT_STEPS.length-1;
   const next=$('tutNext');
   $('tutPrev').disabled = TUT.step===0;
   next.disabled = interactive && !TUT.done[TUT.step];
-  next.textContent = last ? '开始游戏' : (TUT.step===0 ? '开始教程 ›' : '下一步 ›');
+  next.textContent = last ? '结束教程' : (TUT.step===0 ? '开始教程 ›' : '下一步 ›');
+  $('tutClose').style.display = last ? 'none' : '';   // 末步只保留「结束教程」
 }
 function tutGo(i){
   i=Math.max(0, Math.min(TUT_STEPS.length-1, i));
@@ -1588,6 +1603,9 @@ function tutGo(i){
   const s=TUT_STEPS[i];
   TUT.board=tutEmptyBoard();
   TUT.sel=null; TUT.target=null; TUT.goal=null;
+  /* 回到实操步骤时该步会重置为初始局面，因此完成标记也要清零，
+   * 否则 tutOnCellClick / tutOnDigit 会被 done 拦住，界面看似可点却无响应（卡住）。 */
+  if(s.setup) TUT.done[i]=false;
   tutClearConflict();
   if(s.setup) s.setup();
   tutRender();
@@ -1637,6 +1655,17 @@ function tutOnDigit(d){
   tutRender();
   tutSetMsg('✔ 落子成功：'+coord(r,c)+' = '+d+'，点「下一步」继续','ok');
 }
+/* 教程内键盘：只保留教程提到的「数字键落子」。
+ * 方向键 / Backspace / Esc 等一律不做任何操作（仅阻止页面滚动），避免与正式对局的键位混淆。 */
+function tutKeyDown(e){
+  const k=e.key||'';
+  if(k>='1' && k<='9'){
+    e.preventDefault();
+    if(+k<=TUT_CFG.N) tutOnDigit(+k);
+    return;
+  }
+  if(k.indexOf('Arrow')===0 || k===' ' || k==='Backspace' || k==='Escape') e.preventDefault();
+}
 function tutOpen(){
   TUT.open=true; TUT.done=[]; TUT.step=0; TUT.board=null;
   $('tutModal').classList.remove('hidden');
@@ -1646,12 +1675,12 @@ function tutClose(){
   TUT.open=false;
   clearTimeout(TUT.timer); TUT.timer=null;
   $('tutModal').classList.add('hidden');
-  $('tutBoard').innerHTML=''; $('tutPad').innerHTML='';
+  $('tutBoard').innerHTML=''; $('tutPad').innerHTML=''; $('tutBoxLines').innerHTML='';
 }
 $('tutBtn').addEventListener('click',tutOpen);
 $('tutPrev').addEventListener('click',()=>{ if(TUT.step>0) tutGo(TUT.step-1); });
 $('tutNext').addEventListener('click',()=>{
-  if(TUT.step===TUT_STEPS.length-1){ tutClose(); startGame(); return; }
+  if(TUT.step===TUT_STEPS.length-1){ tutClose(); return; }   // 结束教程：只关闭弹窗，不自动开局
   tutGo(TUT.step+1);
 });
 $('tutClose').addEventListener('click',tutClose);

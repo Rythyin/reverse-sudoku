@@ -380,6 +380,63 @@ const ok13b = /^calc\(50% - 1\.5px\)$/.test(left4);   // jsdom 会把 50.0000% �
 console.log('4×4 竖宫线 left:', left4, '| 命中 50%-1.5px:', ok13b);
 console.log((ok13 && ok13b) ? 'PASS: 宫线浮层 OK' : 'FAIL: 宫线浮层异常');
 
+// ===== Phase 14: 新手教程（6 步 + 3 步实操）=====
+console.log('\n--- Phase 14: 新手教程 ---');
+const dtut = makeDom('http://localhost/'); const T = dtut.window.document;
+click(T.getElementById('tutBtn'));
+const tutOpen = !T.getElementById('tutModal').classList.contains('hidden');
+const tutDots = T.querySelectorAll('#tutDots i').length;
+const tutTitle0 = T.getElementById('tutTitle').textContent;
+const tutPanelHidden0 = T.getElementById('tutPanel').classList.contains('hidden');
+const tutNext = T.getElementById('tutNext');
+click(tutNext);
+// 第 2 步：实操落子（A1 = 1）
+const tutCells1 = [...T.getElementById('tutBoard').children];
+const tutNextDisabled1 = tutNext.disabled;
+click(tutCells1[0]);
+click(T.getElementById('tutPad').children[0]);
+const tutPlaced1 = tutCells1[0].textContent.trim();
+const tutNextEnabled1 = !tutNext.disabled;
+click(tutNext);
+// 第 3 步：冲突提示 → 合法落子
+const tutCells2 = [...T.getElementById('tutBoard').children];
+click(tutCells2[4]);
+click(T.getElementById('tutPad').children[0]);              // A2 = 1 → 同列/同宫重复
+const tutConflictMsg = T.getElementById('tutMsg').textContent;
+const tutConflictMarks = T.querySelectorAll('#tutBoard .cell.conflict').length;
+const tutSelfMarks = T.querySelectorAll('#tutBoard .cell.conflict-self').length;
+const tutStillEmpty2 = tutCells2[4].textContent.trim()==='';
+const tutNextDisabled2 = tutNext.disabled;
+click(T.getElementById('tutPad').children[1]);              // A2 = 2 → 合法
+const tutPlaced2 = tutCells2[4].textContent.trim();
+const tutNextEnabled2 = !tutNext.disabled;
+click(tutNext);
+// 第 4 步：死格不可选中
+const tutCells3 = [...T.getElementById('tutBoard').children];
+const tutDeadRendered = tutCells3[0].classList.contains('dead');
+click(tutCells3[0]);
+const tutDeadMsg = T.getElementById('tutMsg').textContent;
+const tutDeadSelected = tutCells3[0].classList.contains('sel');
+const tutNextEnabled3 = !tutNext.disabled;
+click(tutNext);                                             // 第 5 步（静态）
+click(tutNext);                                             // 第 6 步（静态）
+const tutLastLabel = tutNext.textContent;
+click(tutNext);                                             // 开始游戏
+const tutClosed = T.getElementById('tutModal').classList.contains('hidden');
+const tutGameVisible = !T.getElementById('game').classList.contains('hidden');
+console.log('打开:', tutOpen, '| 步数:', tutDots, '(应=6) | 首步标题:', JSON.stringify(tutTitle0), '| 首步无实操面板:', tutPanelHidden0);
+console.log('落子步骤: 实操前下一步禁用:', tutNextDisabled1, '| 落子后格:', tutPlaced1, '| 下一步可用:', tutNextEnabled1);
+console.log('冲突步骤: 提示:', JSON.stringify(tutConflictMsg), '| 冲突格:', tutConflictMarks, '| 虚线目标:', tutSelfMarks, '| 未落子:', tutStillEmpty2, '| 下一步禁用:', tutNextDisabled2);
+console.log('死格步骤: ×标记:', tutDeadRendered, '| 提示:', JSON.stringify(tutDeadMsg), '| 被选中:', tutDeadSelected, '| 下一步可用:', tutNextEnabled3);
+console.log('末步按钮:', JSON.stringify(tutLastLabel), '| 弹窗关闭:', tutClosed, '| 进入对局:', tutGameVisible);
+const ok14 = tutOpen && tutDots===6 && /目标/.test(tutTitle0) && tutPanelHidden0
+  && tutNextDisabled1 && tutPlaced1==='1' && tutNextEnabled1
+  && tutConflictMarks>=1 && tutSelfMarks===1 && /重复/.test(tutConflictMsg) && tutStillEmpty2 && tutNextDisabled2
+  && tutPlaced2==='2' && tutNextEnabled2
+  && tutDeadRendered && /死格/.test(tutDeadMsg) && tutDeadSelected===false && tutNextEnabled3
+  && /开始游戏/.test(tutLastLabel) && tutClosed && tutGameVisible;
+console.log(ok14 ? 'PASS: 新手教程(6步/落子/冲突/死格/开始游戏) OK' : 'FAIL: 新手教程异常');
+
 (async ()=>{
   await sleep(900);
   const stat = M.getElementById('statTxt').textContent;
@@ -402,7 +459,7 @@ console.log((ok13 && ok13b) ? 'PASS: 宫线浮层 OK' : 'FAIL: 宫线浮层异�
   const ok12 = ok12a && ok12b && ok12c && ok12d && ok12e;
   console.log(ok12 ? 'PASS: 先后手 / 冲突定位 / 死格 OK' : 'FAIL: 新功能异常');
 
-  const allOk = allOk1to11 && ok12 && ok13 && ok13b;
+  const allOk = allOk1to11 && ok12 && ok13 && ok13b && ok14;
   console.log('\n==== ' + (allOk ? 'ALL PASS' : 'SOME FAIL') + ' ====');
 
   if(errors.length){ console.log('\nRUNTIME ERRORS:\n'+errors.join('\n---')); process.exit(2); }
